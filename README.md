@@ -1,0 +1,63 @@
+# Laravel Rust OpenAPI
+
+Generate OpenAPI 3.1 from typed Laravel for Rust handlers, without endpoint annotations or a separate route table. Swagger UI is served locally with the generated document. This experimental package targets Laravel Rust 0.3.0.
+
+## Usage
+
+Add the package, `serde` and `schemars` to the Laravel application's dependencies. For development, use a local checkout or an authorized Git dependency pinned to a revision. Use ordinary Laravel handler signatures:
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_openapi::{ApiRouter, JsonSchema, OpenApiServiceProvider};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, JsonSchema, laravel::validation::Validate)]
+struct CreateArticle { title: String }
+
+#[derive(Serialize, JsonSchema)]
+struct Article { id: u64, title: String }
+
+async fn store(Json(input): Json<CreateArticle>) -> Json<Article> {
+    Json(Article { id: 1, title: input.title })
+}
+
+fn routes(router: &mut ApiRouter<'_>) {
+    router.post("/articles", store);
+}
+
+fn main() -> std::process::ExitCode {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(OpenApiServiceProvider::new("Articles", "1.0.0", routes)
+                .docs_enabled(true));
+        })
+        .run()
+}
+```
+
+The real route is `POST /api/articles`. There is no request/response declaration per route. `JsonSchema` supplies schema information unavailable through Rust's runtime reflection. Use `#[derive(JsonSchema)]` on DTOs and their nested types; Serde controls their wire representation.
+
+Run the example:
+
+```sh
+cargo run --locked --example demo -- serve --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs`. The document is available at `/openapi.json`; export it without a server with `cargo run --locked --example demo -- openapi:generate openapi.json`.
+
+## Supported contracts
+
+- `Json<T>`, `Valid<T>`, `ValidRequest<T>`, `Query<T>`, `Params<T>`; `Inject<T>` is not an HTTP parameter.
+- `Json<T>`, `Result<T, E>`, text, and dynamic status/response types. Result errors and arbitrary statuses have a generic default response unless overridden.
+- Nested models, arrays, enums, nullable fields and Serde renames. Request and response schemas have separate component namespaces because serialization and deserialization may differ.
+- Native Laravel API middleware group and nested prefixes via `router.prefix("/v1", |router| { ... })`. `api_prefix` configures the application's API prefix; do not separately override it with Laravel's `Routing::api_prefix`. Ordinary undocumented routes can use the native Laravel router.
+- Optional per-route `summary`, `description`, `tags`, `operation_id`, `response`, `security` overrides and `route()` for Laravel middleware. Global security schemes/requirements are configured explicitly on the provider, not inferred from middleware. The provider enables docs only when `.docs_enabled(true)` is set; use `.protect_docs(|route| { ... })` to apply a middleware to every docs route and asset. `.docs_paths("/spec.json", "/reference")` changes the URLs.
+- Custom extractors/response types can implement `ApiInput`/`ApiOutput` with the schema registry.
+
+## Limitations
+
+Laravel 0.3 exposes the compiled route table but not typed handler signatures through it. The opt-in `ApiRouter` wrapper collects type metadata at registration time while delegating the actual route to Laravel. It does not implement an HTTP server or run handlers to discover schemas. The provider owns the documented API prefix; do not change it independently. The package currently expects named struct query/path parameters and a single JSON request body. Laravel validation attributes and custom validation rules are not automatically inferred by Schemars; document extra constraints when necessary. Non-JSON request forms, raw requests, streaming responses, model-binding types, and custom extractors need explicit support. Authentication cannot be deduced reliably from types. Opaque routes can remain on the ordinary Laravel router.
+
+See [upstream proposal](UPSTREAM.md) for the path toward native integration.
+
+Swagger UI 5.32.6 assets are bundled from the upstream distribution provided by `utoipa-swagger-ui-vendored 0.2.0`. Their Apache-2.0 license and notice are in `assets/`. The UI does not contact a remote validator or load a CDN. Library code is MIT.
