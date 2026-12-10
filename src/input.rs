@@ -62,6 +62,54 @@ pub trait ParameterName {
 
 /// Required typed HTTP header. Implement `ParameterName` for its name.
 pub struct Header<N, T>(pub T, PhantomData<N>);
+
+/// Required cookie decoded using Laravel's own cookie parser.
+pub struct Cookie<N, T>(pub T, PhantomData<N>);
+impl<N: ParameterName, T: FromStr> FromRequestParts<()> for Cookie<N, T> {
+    type Rejection = laravel::Error;
+    async fn from_request_parts(parts: &mut Parts, _: &()) -> Result<Self, Self::Rejection> {
+        // Middleware has already decrypted cookies when appropriate. A header-only
+        // request preserves those values without consuming the real request body.
+        let mut request = axum::extract::Request::new(axum::body::Body::empty());
+        *request.headers_mut() = parts.headers.clone();
+        let request = Request::from_http(request);
+        request
+            .cookie(N::NAME)
+            .and_then(|value| value.parse().ok())
+            .map(|value| Self(value, PhantomData))
+            .ok_or_else(|| {
+                laravel::Error::new(
+                    StatusCode::BAD_REQUEST,
+                    std::io::Error::other("Missing or invalid cookie"),
+                )
+            })
+    }
+}
+impl<N: ParameterName, T: JsonSchema> ApiInput for Cookie<N, T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.parameter(
+            json!({"name":N::NAME,"in":"cookie","required":true,"schema":schemas.input::<T>()}),
+        );
+        op.response("400", json!({"description":"Missing or invalid cookie"}));
+    }
+}
+
+/// Schema-only representation of a Laravel uploaded file. Use `#[schemars(with = "BinaryFile")]`
+/// on an `UploadedFile` field, or the corresponding `Option`/`Vec` of this marker.
+pub struct BinaryFile;
+impl JsonSchema for BinaryFile {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "BinaryFile".into()
+    }
+    fn inline_schema() -> bool {
+        true
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        json!({"type":"string","format":"binary"})
+            .try_into()
+            .expect("binary file schema")
+    }
+}
 impl<N: ParameterName, T: FromStr> FromRequestParts<()> for Header<N, T> {
     type Rejection = laravel::Error;
     async fn from_request_parts(parts: &mut Parts, _: &()) -> Result<Self, Self::Rejection> {

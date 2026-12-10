@@ -51,11 +51,29 @@ async fn submitted(
 async fn multipart(openapi::Multipart(input): openapi::Multipart<CreateArticle>) -> Json<String> {
     Json(input.title)
 }
+#[openapi::input]
+#[validate(anyone)]
+struct Upload {
+    #[schemars(with = "openapi::BinaryFile")]
+    file: laravel::http::UploadedFile,
+}
+struct Theme;
+impl openapi::ParameterName for Theme {
+    const NAME: &'static str = "theme";
+}
+async fn cookie(value: openapi::Cookie<Theme, String>) -> Json<String> {
+    Json(value.0)
+}
+async fn upload(openapi::Multipart(input): openapi::Multipart<Upload>) -> Json<u64> {
+    Json(input.file.size())
+}
 fn routes(router: &mut ApiRouter<'_>) {
     router.post("/articles", store);
     router.get("/articles", query);
     router.post("/form", submitted);
     router.post("/multipart", multipart);
+    router.post("/upload", upload);
+    router.get("/cookie", cookie);
 }
 fn test_app() -> Application {
     Application::configure()
@@ -136,4 +154,20 @@ async fn macro_constraints_match_runtime(app: Application) {
         .await;
     result.assert_ok();
     assert_eq!(result.json(), json!("short"));
+    let upload_body = "--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--test--\r\n";
+    let upload = app
+        .post("/api/upload")
+        .header("content-type", "multipart/form-data; boundary=test")
+        .body(upload_body)
+        .await;
+    upload.assert_ok();
+    assert_eq!(upload.json(), json!(5));
+    assert_eq!(
+        doc["components"]["schemas"]["Input_Upload"]["properties"]["file"]["format"],
+        "binary"
+    );
+    assert_eq!(
+        app.get("/api/cookie").cookie("theme", "dark").await.json(),
+        json!("dark")
+    );
 }

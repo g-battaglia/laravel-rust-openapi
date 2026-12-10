@@ -20,7 +20,7 @@ mod routing;
 mod schema;
 mod security;
 
-pub use input::{Form, Header, Multipart, ParameterName};
+pub use input::{BinaryFile, Cookie, Form, Header, Multipart, ParameterName};
 pub use operation::{ApiHandler, ApiInput, ApiOutput, Operation};
 pub use provider::{OpenApiDocument, OpenApiServiceProvider};
 pub use response::{ApiResult, JsonResponse};
