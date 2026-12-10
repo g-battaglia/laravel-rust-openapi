@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 description = "Model macros for Laravel Rust OpenAPI"
-repository = "https://github.com/g-battaglia/laravel-rust-openapi"
+repository = "https://github.com/kerykeion-labs/laravel-rust-openapi"
 
 [lib]
 proc-macro = true
