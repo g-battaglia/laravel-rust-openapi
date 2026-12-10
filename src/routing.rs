@@ -174,11 +174,61 @@ impl<'a> ApiRouter<'a> {
         self.register(method, path, path_key, operation, handler)
     }
 
+    /// Register several methods in one native Laravel route. Documentation is emitted per method.
+    pub fn on_many<H, T, A>(&mut self, methods: &[Method], path: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T> + ApiHandler<A>,
+        T: 'static,
+    {
+        assert!(!methods.is_empty(), "at least one method is required");
+        for method in methods {
+            let (path_key, operation) = self.describe::<H, A>(method, path);
+            let entries = self
+                .registry
+                .paths
+                .entry(path_key)
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .unwrap();
+            assert!(
+                entries
+                    .insert(method.as_str().to_ascii_lowercase(), operation)
+                    .is_none(),
+                "duplicate documented operation"
+            );
+        }
+        self.router.on(methods, path, handler)
+    }
+
+    pub fn any<H, T, A>(&mut self, path: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T> + ApiHandler<A>,
+        T: 'static,
+    {
+        self.on_many(
+            &[
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ],
+            path,
+            handler,
+        )
+    }
+
     pub fn on<H, T, A>(&mut self, method: Method, path: &str, handler: H) -> DocumentedRoute<'_>
     where
         H: Handler<T> + ApiHandler<A>,
         T: 'static,
     {
+        let (path_key, value) = self.describe::<H, A>(&method, path);
+        self.register(method, path, path_key, value, handler)
+    }
+
+    fn describe<H: ApiHandler<A>, A>(&mut self, method: &Method, path: &str) -> (String, Value) {
         assert!(
             self.registry.contract.is_none(),
             "use contract_get/contract_post/contract_on in imported-contract mode"
@@ -220,7 +270,7 @@ impl<'a> ApiRouter<'a> {
         if !op.parameters.is_empty() {
             value["parameters"] = json!(op.parameters);
         }
-        self.register(method, path, path_key, value, handler)
+        (path_key, value)
     }
 
     fn register<H, T>(

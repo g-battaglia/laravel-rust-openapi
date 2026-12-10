@@ -3,7 +3,7 @@ use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
-use syn::{Attribute, DeriveInput, Expr, Meta, Token, parse_macro_input, punctuated::Punctuated};
+use syn::{DeriveInput, Expr, Meta, Token, parse_macro_input, punctuated::Punctuated};
 
 fn package_path() -> syn::Result<Tokens> {
     match crate_name("laravel-rust-openapi") {
@@ -59,7 +59,7 @@ fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<T
             ));
         };
         for field in &mut data.fields {
-            translate_rules(&mut field.attrs)?;
+            translate_rules(field)?;
         }
     }
     // Laravel owns its Deserialize/Validate expansion. Schemars needs the
@@ -80,7 +80,8 @@ fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<T
 
 // Only map rules whose canonical JSON semantics match Schemars. Laravel still
 // executes the original rules; unsupported/dynamic rules are not converted.
-fn translate_rules(attrs: &mut Vec<Attribute>) -> syn::Result<()> {
+fn translate_rules(field: &mut syn::Field) -> syn::Result<()> {
+    let attrs = &mut field.attrs;
     let mut min_length: Option<Expr> = None;
     let mut max_length: Option<Expr> = None;
     let mut min_value: Option<Expr> = None;
@@ -99,9 +100,9 @@ fn translate_rules(attrs: &mut Vec<Attribute>) -> syn::Result<()> {
             let Meta::List(rule) = rule else {
                 continue;
             };
-            let target = if rule.path.is_ident("min_length") {
+            let target = if rule.path.is_ident("min_length") || rule.path.is_ident("min_items") {
                 &mut min_length
-            } else if rule.path.is_ident("max_length") {
+            } else if rule.path.is_ident("max_length") || rule.path.is_ident("max_items") {
                 &mut max_length
             } else if rule.path.is_ident("min_value") {
                 &mut min_value
@@ -110,7 +111,9 @@ fn translate_rules(attrs: &mut Vec<Attribute>) -> syn::Result<()> {
             } else {
                 continue;
             };
-            if let Ok(value) = syn::parse2::<Expr>(rule.tokens) {
+            if let Ok(value) = syn::parse2::<Expr>(rule.tokens)
+                && matches!(value, Expr::Lit(_) | Expr::Unary(_))
+            {
                 *target = Some(value);
             }
         }
