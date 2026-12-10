@@ -56,6 +56,33 @@ impl OpenApiDocument {
         &self.snapshot().value
     }
 
+    /// Compare documented operations against the final method/path table. Useful
+    /// when a hosting application also configures its native router or prefix.
+    pub fn check_routes(&self, routes: &laravel::routing::RouteTable) -> Result<(), String> {
+        for (path, item) in self.value()["paths"]
+            .as_object()
+            .ok_or("expected paths object")?
+        {
+            for method in item
+                .as_object()
+                .ok_or("invalid path item")?
+                .keys()
+                .filter(|method| crate::contract::is_method(method))
+            {
+                let method = method.to_ascii_uppercase();
+                if !routes.iter().any(|route| {
+                    crate::routing::documented_path(&route.uri) == *path
+                        && route.methods.contains(&method)
+                }) {
+                    return Err(format!(
+                        "documented operation {method} {path} is not registered"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn json_bytes(&self) -> axum::body::Bytes {
         self.snapshot().bytes.clone()
     }

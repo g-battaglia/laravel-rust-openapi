@@ -305,6 +305,19 @@ pub(crate) fn join(prefix: &str, path: &str) -> String {
     format!("/{}", full.trim_matches('/'))
 }
 
+pub(crate) fn documented_path(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            if let Some(binding) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                format!("{{{}}}", binding.split(':').next().unwrap_or(binding))
+            } else {
+                segment.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn normalize_path(path: &str) -> (String, Vec<String>) {
     let mut names = Vec::new();
     let segments = path

@@ -110,6 +110,23 @@ pub async fn scalar_init(document: Inject<OpenApiDocument>) -> Response {
         .with_header("content-type","application/javascript; charset=utf-8")
 }
 
+/// Compare documented operations with Laravel's finalized route table.
+#[command("openapi:check")]
+pub async fn check(
+    app: &laravel::Application,
+    document: Inject<OpenApiDocument>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    document.check_routes(app.routes()).map_err(|error| {
+        laravel::Error::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            std::io::Error::other(error),
+        )
+    })?;
+    console.success("OpenAPI contract matches registered routes");
+    Ok(())
+}
+
 /// Export the application's generated OpenAPI JSON document.
 #[command("openapi:generate")]
 pub async fn generate(

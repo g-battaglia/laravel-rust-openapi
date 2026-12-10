@@ -156,6 +156,7 @@ async fn generated_contract_matches_runtime(app: Application) {
     let response = app.get("/openapi.json").await;
     response.assert_ok();
     let doc = response.json();
+    app.command("openapi:check").await.assert_successful();
     assert_eq!(doc["openapi"], "3.1.0");
     let paths = doc["paths"].as_object().unwrap();
     let table = app.routes();
