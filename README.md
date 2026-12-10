@@ -1,14 +1,14 @@
 # Laravel Rust OpenAPI
 
-![Laravel Rust OpenAPI — Your handlers. Your API docs.](https://raw.githubusercontent.com/kerykeion-labs/laravel-rust-openapi/main/docs/banner.png)
+![Laravel Rust OpenAPI — Your handlers. Your API docs.](https://raw.githubusercontent.com/g-battaglia/laravel-rust-openapi/main/docs/banner.png)
 
-[![crates.io](https://img.shields.io/crates/v/laravel-rust-openapi.svg)](https://crates.io/crates/laravel-rust-openapi) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-openapi)](https://docs.rs/laravel-rust-openapi) [![CI](https://github.com/kerykeion-labs/laravel-rust-openapi/actions/workflows/ci.yml/badge.svg)](https://github.com/kerykeion-labs/laravel-rust-openapi/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![crates.io](https://img.shields.io/crates/v/laravel-rust-openapi.svg)](https://crates.io/crates/laravel-rust-openapi) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-openapi)](https://docs.rs/laravel-rust-openapi) [![CI](https://github.com/g-battaglia/laravel-rust-openapi/actions/workflows/ci.yml/badge.svg)](https://github.com/g-battaglia/laravel-rust-openapi/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Your handlers. Your API docs.** Code-first OpenAPI and interactive Swagger UI for Laravel for Rust.
 
 An independent, community package that turns typed Laravel handlers into an OpenAPI 3.1 document at route registration time. Inspired by FastAPI, it keeps the API contract close to the code: no endpoint annotations, duplicated route definitions, or handwritten OpenAPI files.
 
-![Swagger UI generated from the example application's typed Laravel handlers](https://raw.githubusercontent.com/kerykeion-labs/laravel-rust-openapi/main/docs/swagger-ui.png)
+![Swagger UI generated from the example application's typed Laravel handlers](https://raw.githubusercontent.com/g-battaglia/laravel-rust-openapi/main/docs/swagger-ui.png)
 
 - Generate request and response schemas from Rust types with Schemars.
 - Register real Laravel routes through a lightweight, opt-in `ApiRouter`.
@@ -172,6 +172,6 @@ Laravel 0.3 exposes the compiled route table but not typed handler signatures th
 
 Migrating from 0.0.2 requires no DTO rewrite. Existing typed routes and imported contracts remain supported; invalid local references, duplicate operation IDs and unknown security requirements are now diagnosed. Enable additional UI features only if wanted. See [CHANGELOG.md](CHANGELOG.md).
 
-See [upstream proposal](UPSTREAM.md) for the path toward native integration. Feedback and contributions are welcome via [GitHub Issues](https://github.com/kerykeion-labs/laravel-rust-openapi/issues) or [Discussions](https://github.com/kerykeion-labs/laravel-rust-openapi/discussions).
+See [upstream proposal](UPSTREAM.md) for the path toward native integration. Feedback and contributions are welcome via [GitHub Issues](https://github.com/g-battaglia/laravel-rust-openapi/issues) or [Discussions](https://github.com/g-battaglia/laravel-rust-openapi/discussions).
 
 Swagger UI 5.32.6 assets are bundled from the upstream distribution provided by `utoipa-swagger-ui-vendored 0.2.0`. Their Apache-2.0 license and notice are in `assets/`. The UI does not contact a remote validator or load a CDN. Library code is MIT.
