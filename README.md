@@ -79,6 +79,44 @@ Open `http://127.0.0.1:8000/docs`. The document is available at `/openapi.json`;
 - Optional per-route `summary`, `description`, `tags`, `operation_id`, `response`, `security` overrides and `route()` for Laravel middleware. Global security schemes/requirements are configured explicitly on the provider, not inferred from middleware. The provider enables docs only when `.docs_enabled(true)` is set; use `.protect_docs(|route| { ... })` to apply a middleware to every docs route and asset. `.docs_paths("/spec.json", "/reference")` changes the URLs.
 - Custom extractors/response types can implement `ApiInput`/`ApiOutput` with the schema registry.
 
+## Model macros and typed responses (0.0.3)
+
+The default `macros` feature combines Laravel's input/query attributes with Schemars. Laravel still owns authorization and validation. You do not need a separate declaration of the endpoint's request or response schema:
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_openapi::{self as openapi, ApiRouter};
+
+#[openapi::input]
+#[validate(anyone)]
+struct CreateArticle {
+    #[validate(required, max_length(255))]
+    title: String,
+}
+
+#[openapi::output]
+struct Article {
+    id: u64,
+    title: String,
+}
+
+async fn store(Valid(input): Valid<CreateArticle>) -> laravel::http::Created<Article> {
+    laravel::http::Created(Article { id: 1, title: input.title })
+}
+
+fn routes(router: &mut ApiRouter<'_>) {
+    router.post("/articles", store);
+}
+```
+
+The macros work with a renamed package dependency and re-export the schema and serialization derives. Literal length, collection and numeric bounds and string choices can be reflected; dynamic rules, database constraints and authorization still belong to your application. For non-inferable rules, use explicit Schemars metadata. Schema generation describes canonical input shapes, not every coercion Laravel accepts.
+
+`JsonResponse<STATUS, T>` and `ApiResult<T, E>` document static body/status alternatives, while ordinary `Result` continues to document unknown errors generically. `Form<T>` and `Multipart<T>` use Laravel's validation; `Header<Name, T>` and `Cookie<Name, T>` use an explicit `ParameterName` and `FromStr`. For uploaded files use `#[schemars(with = "openapi::BinaryFile")]` on a Laravel `UploadedFile` field (or the corresponding `Option` or `Vec` marker).
+
+## Optional documentation renderers
+
+By default the crate includes Swagger UI. Add the `redoc` and/or `scalar` Cargo features and call `.redoc("/redoc")` or `.scalar("/scalar")` on the provider. The UI and its assets are served locally. The JSON document is cached as shared bytes with an ETag; HTTP and CLI use the same document. For a schema-only build, use `default-features = false` and `.schema_enabled(true)`. Use `openapi:check` to compare the generated specification with the finalized Laravel route table.
+
 ## Existing OpenAPI contracts
 
 Migrating an API with an established public contract? Import its OpenAPI 3.1 document instead of replacing its detailed schemas with generic JSON inferred from raw handlers. Register every documented operation once through `contract_get`, `contract_post`, or `contract_on`.
