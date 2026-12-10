@@ -125,6 +125,8 @@ pub struct OpenApiServiceProvider {
     aliases: Vec<String>,
     protect: fn(&mut Route),
     security: Option<(Value, Value)>,
+    metadata: Map<String, Value>,
+    info_metadata: Map<String, Value>,
 }
 
 impl OpenApiServiceProvider {
@@ -147,8 +149,35 @@ impl OpenApiServiceProvider {
             aliases: Vec::new(),
             protect: |_| {},
             security: None,
+            metadata: Map::new(),
+            info_metadata: Map::new(),
         }
     }
+    /// Additional OpenAPI document metadata, such as `servers`, `tags` or `externalDocs`.
+    /// Managed fields must be configured through the corresponding provider method.
+    pub fn metadata(mut self, key: &str, value: Value) -> Self {
+        assert!(
+            !matches!(
+                key,
+                "openapi" | "paths" | "components" | "security" | "info"
+            ),
+            "managed OpenAPI field {key}"
+        );
+        self.metadata.insert(key.into(), value);
+        self
+    }
+
+    /// Additional information fields such as `description`, `contact`, and `license`.
+    /// The title and version remain owned by the constructor or imported contract.
+    pub fn info_metadata(mut self, key: &str, value: Value) -> Self {
+        assert!(
+            !matches!(key, "title" | "version"),
+            "managed OpenAPI info field {key}"
+        );
+        self.info_metadata.insert(key.into(), value);
+        self
+    }
+
     /// Sets Laravel's application-wide API prefix as well as the documented prefix.
     pub fn api_prefix(mut self, value: &str) -> Self {
         self.prefix = join("", value);
@@ -313,18 +342,22 @@ impl ServiceProvider for OpenApiServiceProvider {
             self.version.clone(),
             self.security.clone(),
         );
+        let metadata = self.metadata.clone();
+        let info_metadata = self.info_metadata.clone();
         let value = Arc::clone(&document.value);
         // Routing files run in registration order, after final prefix configuration.
         app.routing().routes(move |router| {
             let mut registry=registry.borrow_mut();
             if let Some(routes)=root {routes(&mut ApiRouter::new(router,&mut registry,String::new()));}
             let paths=std::mem::take(&mut registry.paths);
-            let schema=if let Some(contract)=registry.contract {
+            let mut schema=if let Some(contract)=registry.contract {
                 crate::contract::assemble(contract, paths, security).unwrap_or_else(|error| panic!("OpenAPI contract mismatch: {error}"))
             } else {
                 let (schemes, security)=security.unwrap_or((json!({}),json!([])));
                 json!({"openapi":"3.1.0","info":{"title":title,"version":version},"paths":paths,"components":{"schemas":registry.schemas.components(),"securitySchemes":schemes},"security":security})
             };
+            schema.as_object_mut().expect("OpenAPI object").extend(metadata);
+            schema["info"].as_object_mut().expect("OpenAPI info object").extend(info_metadata);
             crate::contract::check_ids(&schema).unwrap_or_else(|error|panic!("OpenAPI contract mismatch: {error}"));
             assert!(value.set(Snapshot::new(schema)).is_ok(),"documented routes registered twice");
         });

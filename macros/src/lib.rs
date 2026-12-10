@@ -62,12 +62,26 @@ fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<T
             translate_rules(field)?;
         }
     }
-    // Laravel owns its Deserialize/Validate expansion. Schemars needs the
-    // explicit crate path so downstream users do not have to add another dependency.
-    item.attrs
-        .push(syn::parse_quote!(#[derive(#path::JsonSchema)]));
-    item.attrs
-        .push(syn::parse_quote!(#[schemars(crate = #schemars_path)]));
+    // Laravel owns its Deserialize/Validate expansion. Avoid adding a second
+    // JsonSchema derive when the user has already declared one.
+    let has_schema_derive = item
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("derive"))
+        .any(|a| {
+            a.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+                .is_ok_and(|paths| {
+                    paths
+                        .iter()
+                        .any(|p| p.segments.last().is_some_and(|s| s.ident == "JsonSchema"))
+                })
+        });
+    if !has_schema_derive {
+        item.attrs
+            .push(syn::parse_quote!(#[derive(#path::JsonSchema)]));
+        item.attrs
+            .push(syn::parse_quote!(#[schemars(crate = #schemars_path)]));
+    }
     let attr = match kind {
         Kind::Input => quote!(#[::laravel::input(#args)]),
         Kind::Query => quote!(#[::laravel::query]),
@@ -83,6 +97,31 @@ fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<T
 fn translate_rules(field: &mut syn::Field) -> syn::Result<()> {
     let plain_string = matches!(&field.ty, syn::Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "String" && matches!(segment.arguments, syn::PathArguments::None)));
     let attrs = &mut field.attrs;
+    // Explicit schema constraints are authoritative. Avoid duplicate Schemars
+    // attributes or applying inferred validation to a custom wire schema.
+    if attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("schemars"))
+        .any(|attr| {
+            attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .is_ok_and(|items| {
+                    items.iter().any(|item| {
+                        [
+                            "with",
+                            "schema_with",
+                            "transform",
+                            "extend",
+                            "length",
+                            "range",
+                        ]
+                        .iter()
+                        .any(|name| item.path().is_ident(name))
+                    })
+                })
+        })
+    {
+        return Ok(());
+    }
     let mut allowed = None;
     let mut min_length: Option<Expr> = None;
     let mut max_length: Option<Expr> = None;

@@ -39,11 +39,18 @@ impl Operation {
 
     pub fn parameter(&mut self, parameter: Value) {
         assert!(
-            !self
-                .parameters
-                .iter()
-                .any(|existing| existing["name"] == parameter["name"]
-                    && existing["in"] == parameter["in"]),
+            !self.parameters.iter().any(|existing| {
+                if existing["in"] != parameter["in"] {
+                    return false;
+                }
+                if parameter["in"] == "header" {
+                    return existing["name"]
+                        .as_str()
+                        .zip(parameter["name"].as_str())
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+                }
+                existing["name"] == parameter["name"]
+            }),
             "duplicate HTTP parameter"
         );
         self.parameters.push(parameter);
@@ -62,11 +69,17 @@ pub trait ApiInput {
 impl<T: JsonSchema> ApiInput for Json<T> {
     fn describe(op: &mut Operation, schemas: &mut Schemas) {
         op.json_body::<T>(schemas);
+        op.response("400", json!({"description":"Malformed JSON"}));
+        op.response("413", json!({"description":"Body too large"}));
+        op.response("415", json!({"description":"Unsupported media type"}));
+        op.response("422", json!({"description":"Invalid input"}));
     }
 }
 impl<T: JsonSchema + ValidatesRequest> ApiInput for Valid<T> {
     fn describe(op: &mut Operation, schemas: &mut Schemas) {
         op.json_body::<T>(schemas);
+        op.response("400", json!({"description":"Malformed request body"}));
+        op.response("413", json!({"description":"Body too large"}));
         op.response("422", json!({"description":"Validation failed"}));
     }
 }
@@ -171,7 +184,8 @@ impl ApiOutput for EventStream {
 }
 impl ApiOutput for JsonStream {
     fn describe(op: &mut Operation, _: &mut Schemas) {
-        op.response("200", json!({"description":"Streaming JSON array","content":{"application/json":{"schema":{"type":"array","items":{}}}}}));
+        // Laravel also permits `.key(...)`; the handler's return type does not reveal that key.
+        op.response("200", json!({"description":"Streaming JSON array or keyed array","content":{"application/json":{"schema":{"oneOf":[{"type":"array","items":{}},{"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":{"type":"array","items":{}}}]}}}}));
     }
 }
 macro_rules! opaque_response {

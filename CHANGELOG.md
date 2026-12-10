@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.4
+
+- Optional typed headers and cookies, and explicit UTF-8 text and binary request bodies using Laravel's body limits.
+- Group-level documentation tags and security requirements, with operation overrides taking precedence; document and info metadata builders.
+- Describe both plain and keyed Laravel JSON streams; document native JSON input errors and detect case-insensitive header collisions.
+- Preserve explicit Schemars constraints and existing `JsonSchema` derives in DTO macros.
+- Expanded integration tests and reproducible large-contract benchmark.
+
 ## 0.0.3
 
 - Optional DTO attribute macros for Laravel input, query and output models, with selected static validation constraints reflected in the schema.

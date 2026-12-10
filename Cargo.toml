@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-openapi"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -10,7 +10,7 @@ documentation = "https://docs.rs/laravel-rust-openapi"
 readme = "README.md"
 keywords = ["laravel", "openapi", "swagger", "api", "documentation"]
 categories = ["web-programming::http-server", "development-tools"]
-include = ["/src/**", "/assets/**", "/examples/**", "/tests/**", "/docs/*.png", "/README.md", "/LICENSE", "/UPSTREAM.md", "/CHANGELOG.md", "/BENCHMARK.md", "/Cargo.toml", "/Cargo.lock"]
+include = ["/src/**", "/assets/**", "/examples/**", "/tests/**", "/docs/*.png", "/README.md", "/LICENSE", "/UPSTREAM.md", "/CHANGELOG.md", "/BENCHMARK.md", "/benchmarks/**", "/Cargo.toml", "/Cargo.lock"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -27,7 +27,7 @@ redoc = []
 scalar = []
 
 [dependencies]
-laravel-rust-openapi-macros = { path = "macros", version = "=0.0.3", optional = true }
+laravel-rust-openapi-macros = { path = "macros", version = "=0.0.4", optional = true }
 axum = { version = "0.8", default-features = false }
 sha2 = "0.11"
 laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false }

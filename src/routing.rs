@@ -36,6 +36,41 @@ impl<'a> ApiRouter<'a> {
             .group(|router| routes(&mut ApiRouter::new(router, registry, full)));
     }
 
+    /// Apply documentation tags to each operation registered in the group.
+    /// Explicit operation tags take precedence.
+    pub fn tagged(&mut self, tags: &[&str], routes: impl FnOnce(&mut ApiRouter<'_>)) {
+        self.group_metadata("tags", json!(tags), routes);
+    }
+
+    /// Describe security for each operation registered in the group; middleware remains explicit.
+    pub fn secured(&mut self, requirements: Value, routes: impl FnOnce(&mut ApiRouter<'_>)) {
+        self.group_metadata("security", requirements, routes);
+    }
+
+    fn group_metadata(&mut self, key: &str, value: Value, routes: impl FnOnce(&mut ApiRouter<'_>)) {
+        let before: std::collections::HashSet<_> = self
+            .registry
+            .paths
+            .iter()
+            .flat_map(|(path, item)| {
+                item.as_object().into_iter().flat_map(move |methods| {
+                    methods
+                        .keys()
+                        .map(move |method| (path.clone(), method.clone()))
+                })
+            })
+            .collect();
+        routes(self);
+        for (path, item) in &mut self.registry.paths {
+            for (method, operation) in item.as_object_mut().expect("path item object") {
+                if !before.contains(&(path.clone(), method.clone())) && operation.get(key).is_none()
+                {
+                    operation[key] = value.clone();
+                }
+            }
+        }
+    }
+
     pub fn middleware(
         &mut self,
         middleware: impl IntoMiddleware,

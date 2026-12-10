@@ -22,7 +22,7 @@ Experimental, targeting Laravel for Rust 0.3.0. Not an official Laravel package.
 Add the package to your Laravel for Rust 0.3.0 application:
 
 ```sh
-cargo add laravel-rust-openapi@0.0.3
+cargo add laravel-rust-openapi@0.0.4
 cargo add schemars@1.2
 cargo add serde --features derive
 ```
@@ -112,6 +112,12 @@ fn routes(router: &mut ApiRouter<'_>) {
 The macros work with a renamed package dependency and re-export the schema and serialization derives. Literal length, collection and numeric bounds and string choices can be reflected; dynamic rules, database constraints and authorization still belong to your application. For non-inferable rules, use explicit Schemars metadata. Schema generation describes canonical input shapes, not every coercion Laravel accepts.
 
 `JsonResponse<STATUS, T>` and `ApiResult<T, E>` document static body/status alternatives, while ordinary `Result` continues to document unknown errors generically. `Form<T>` and `Multipart<T>` use Laravel's validation; `Header<Name, T>` and `Cookie<Name, T>` use an explicit `ParameterName` and `FromStr`. For uploaded files use `#[schemars(with = "openapi::BinaryFile")]` on a Laravel `UploadedFile` field (or the corresponding `Option` or `Vec` marker).
+
+## Additional typed HTTP contracts
+
+Use `OptionalHeader<Name, T>` or `OptionalCookie<Name, T>` when a parameter may be absent. Invalid present values are rejected rather than treated as absent. `TextBody` accepts UTF-8 `text/plain`; `BinaryBody` accepts `application/octet-stream`. Both use Laravel's bounded body reader. `JsonStream` documents both plain and keyed arrays; override its schema when the key or item type is known.
+
+Group documentation with `router.tagged(&["articles"], |router| { ... })` and `router.secured(requirements, |router| { ... })`. Inner groups and explicit route metadata take precedence. These methods change documentation only. Use native Laravel middleware to enforce authentication. Document-level `metadata` and `info_metadata` on the provider accept explicit OpenAPI values.
 
 ## Optional documentation renderers
 

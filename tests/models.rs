@@ -11,6 +11,22 @@ struct CreateArticle {
     rating: u32,
 }
 
+#[openapi::input]
+#[derive(openapi::JsonSchema)]
+#[validate(anyone)]
+struct ExplicitSchema {
+    #[validate(required, max_length(5))]
+    #[schemars(length(min = 1, max = 5))]
+    title: String,
+}
+
+#[test]
+fn existing_schema_derive_and_constraints_are_preserved() {
+    let schema = schemars::schema_for!(ExplicitSchema).to_value();
+    assert_eq!(schema["properties"]["title"]["minLength"], 1);
+    assert_eq!(schema["properties"]["title"]["maxLength"], 5);
+}
+
 #[openapi::query]
 struct Filters {
     page: Option<u32>,

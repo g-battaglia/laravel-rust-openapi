@@ -8,8 +8,15 @@ async fn text() -> &'static str {
 }
 fn routes(router: &mut ApiRouter<'_>) {
     use laravel::http::Method;
-    router.on_many(&[Method::GET, Method::POST], "/both", text);
-    router.get("/public", text).security(json!([]));
+    router.tagged(&["outer"], |router| {
+        router.on_many(&[Method::GET, Method::POST], "/both", text);
+        router.secured(json!([]), |router| {
+            router.tagged(&["inner"], |router| {
+                router.get("/public", text);
+                router.get("/override", text).tags(&["explicit"]);
+            });
+        });
+    });
 }
 fn test_app() -> Application {
     let security = Security::new()
@@ -33,7 +40,9 @@ fn test_app() -> Application {
             p.add(
                 OpenApiServiceProvider::new("Test", "1", routes)
                     .schema_enabled(true)
-                    .security_config(security),
+                    .security_config(security)
+                    .metadata("servers", json!([{"url":"/"}]))
+                    .info_metadata("description", json!("Test contract")),
             );
         })
         .create()
@@ -44,9 +53,17 @@ async fn multi_method_and_security_metadata_match_registered_operations(app: App
     response.assert_ok();
     let doc = response.json();
     assert_eq!(doc["security"], json!([{"bearer":[],"oauth":["read"]}]));
+    assert_eq!(doc["servers"], json!([{"url":"/"}]));
+    assert_eq!(doc["info"]["description"], "Test contract");
     assert_eq!(doc["paths"]["/api/public"]["get"]["security"], json!([]));
     assert!(doc["paths"]["/api/both"].get("get").is_some());
     assert!(doc["paths"]["/api/both"].get("post").is_some());
+    assert_eq!(doc["paths"]["/api/both"]["post"]["tags"], json!(["outer"]));
+    assert_eq!(doc["paths"]["/api/public"]["get"]["tags"], json!(["inner"]));
+    assert_eq!(
+        doc["paths"]["/api/override"]["get"]["tags"],
+        json!(["explicit"])
+    );
     app.get("/api/both").await.assert_ok();
     app.post("/api/both").await.assert_ok();
     app.command("openapi:check").await.assert_successful();
