@@ -1,0 +1,165 @@
+use crate::Schemas;
+use laravel::{
+    container::Inject,
+    http::{Created, Json, NoContent, Query, QueryInput, Response, StatusCode},
+    routing::Params,
+    validation::{Valid, ValidRequest, ValidatesRequest},
+};
+use schemars::JsonSchema;
+use serde_json::{Value, json};
+
+/// Metadata produced by the handler's input and output types.
+#[derive(Default)]
+pub struct Operation {
+    pub(crate) body: Option<Value>,
+    pub(crate) parameters: Vec<Value>,
+    pub(crate) responses: serde_json::Map<String, Value>,
+}
+
+impl Operation {
+    pub fn json_body<T: JsonSchema>(&mut self, schemas: &mut Schemas) {
+        assert!(self.body.is_none(), "only one body extractor is supported");
+        self.body = Some(
+            json!({"required": true, "content": {"application/json": {"schema": schemas.input::<T>()}}}),
+        );
+    }
+
+    pub fn json_response<T: JsonSchema>(&mut self, schemas: &mut Schemas, status: &str) {
+        self.responses.insert(status.into(), json!({"description":"Response", "content":{"application/json":{"schema":schemas.output::<T>()}}}));
+    }
+
+    pub fn parameter(&mut self, parameter: Value) {
+        self.parameters.push(parameter);
+    }
+
+    pub fn response(&mut self, status: &str, response: Value) {
+        self.responses.insert(status.into(), response);
+    }
+}
+
+/// Implement this trait for custom extractors to describe their wire contract.
+pub trait ApiInput {
+    fn describe(operation: &mut Operation, schemas: &mut Schemas);
+}
+
+impl<T: JsonSchema> ApiInput for Json<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.json_body::<T>(schemas);
+    }
+}
+impl<T: JsonSchema + ValidatesRequest> ApiInput for Valid<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.json_body::<T>(schemas);
+        op.response("422", json!({"description":"Validation failed"}));
+    }
+}
+impl<T: JsonSchema + ValidatesRequest> ApiInput for ValidRequest<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        <Valid<T> as ApiInput>::describe(op, schemas);
+    }
+}
+impl<T: JsonSchema + QueryInput> ApiInput for Query<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.parameters.extend(schemas.parameters::<T>("query"));
+    }
+}
+impl<T: JsonSchema> ApiInput for Params<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.parameters.extend(schemas.parameters::<T>("path"));
+    }
+}
+impl<T: ?Sized> ApiInput for Inject<T> {
+    fn describe(_: &mut Operation, _: &mut Schemas) {}
+}
+
+/// Implement this trait for custom responses whose status and format are known.
+pub trait ApiOutput {
+    fn describe(operation: &mut Operation, schemas: &mut Schemas);
+}
+impl<T: JsonSchema> ApiOutput for Json<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.json_response::<T>(schemas, "200");
+    }
+}
+impl<T: JsonSchema> ApiOutput for Created<T> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.json_response::<T>(schemas, "201");
+    }
+}
+impl ApiOutput for NoContent {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("204", json!({"description":"No content"}));
+    }
+}
+impl<T: ApiOutput, E> ApiOutput for Result<T, E> {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        T::describe(op, schemas);
+        op.responses
+            .entry("default".to_owned())
+            .or_insert(json!({"description":"Application error (status and body are dynamic)"}));
+    }
+}
+impl ApiOutput for Response {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("default", json!({"description":"Dynamic HTTP response"}));
+    }
+}
+impl ApiOutput for StatusCode {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("default", json!({"description":"Dynamic HTTP status"}));
+    }
+}
+impl<T: JsonSchema> ApiOutput for (StatusCode, Json<T>) {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        op.json_response::<T>(schemas, "default");
+    }
+}
+impl ApiOutput for String {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("200", json!({"description":"Response", "content":{"text/plain":{"schema":{"type":"string"}}}}));
+    }
+}
+impl ApiOutput for &'static str {
+    fn describe(op: &mut Operation, schemas: &mut Schemas) {
+        String::describe(op, schemas);
+    }
+}
+
+/// Type-level bridge for async functions. It does not call the handler.
+#[diagnostic::on_unimplemented(
+    message = "handler cannot be documented automatically",
+    note = "use supported typed extractors and responses, derive JsonSchema on DTOs, or register the handler on Laravel's ordinary Router"
+)]
+pub trait ApiHandler<Args> {
+    fn describe(schemas: &mut Schemas) -> Operation;
+}
+macro_rules! handlers {
+    ($($arg:ident),*) => {
+        impl<F, Fut, $($arg,)*> ApiHandler<($($arg,)*)> for F
+        where F: FnOnce($($arg),*) -> Fut, Fut: Future, Fut::Output: ApiOutput, $($arg: ApiInput,)* {
+            fn describe(schemas: &mut Schemas) -> Operation {
+                let mut op = Operation::default();
+                $(<$arg as ApiInput>::describe(&mut op, schemas);)*
+                <Fut::Output as ApiOutput>::describe(&mut op, schemas);
+                op
+            }
+        }
+    };
+}
+handlers!();
+handlers!(A);
+handlers!(A, B);
+handlers!(A, B, C);
+handlers!(A, B, C, D);
+handlers!(A, B, C, D, E);
+handlers!(A, B, C, D, E, G);
+handlers!(A, B, C, D, E, G, H);
+handlers!(A, B, C, D, E, G, H, I);
+handlers!(A, B, C, D, E, G, H, I, J);
+handlers!(A, B, C, D, E, G, H, I, J, K);
+handlers!(A, B, C, D, E, G, H, I, J, K, L);
+handlers!(A, B, C, D, E, G, H, I, J, K, L, M);
+handlers!(A, B, C, D, E, G, H, I, J, K, L, M, N);
+handlers!(A, B, C, D, E, G, H, I, J, K, L, M, N, O);
+handlers!(A, B, C, D, E, G, H, I, J, K, L, M, N, O, P);
+handlers!(A, B, C, D, E, G, H, I, J, K, L, M, N, O, P, Q);
