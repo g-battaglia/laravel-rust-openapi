@@ -1,10 +1,30 @@
 # Laravel Rust OpenAPI
 
-Generate OpenAPI 3.1 from typed Laravel for Rust handlers, without endpoint annotations or a separate route table. Swagger UI is served locally with the generated document. This experimental package targets Laravel Rust 0.3.0.
+**Code-first OpenAPI and interactive API documentation for Laravel for Rust.**
+
+An independent, community package that turns typed Laravel handlers into an OpenAPI 3.1 document at route registration time. Inspired by FastAPI, it keeps the API contract close to the code: no endpoint annotations, duplicated route definitions, or handwritten OpenAPI files.
+
+![Swagger UI generated from the example application's typed Laravel handlers](docs/swagger-ui.png)
+
+- Generate request and response schemas from Rust types with Schemars.
+- Register real Laravel routes through a lightweight, opt-in `ApiRouter`.
+- Serve interactive Swagger UI locally or export the same OpenAPI document from the CLI.
+- Install through a Laravel service provider without modifying or forking the framework.
+
+Experimental, targeting Laravel for Rust 0.3.0. Not an official Laravel package.
 
 ## Usage
 
-Add the package, `serde` and `schemars` to the Laravel application's dependencies. For development, use a local checkout or an authorized Git dependency pinned to a revision. Use ordinary Laravel handler signatures:
+Add the package to your Laravel application. It is not yet published on crates.io; use a local checkout or an authorized Git dependency pinned to a revision. DTOs need `serde` and `schemars`.
+
+```toml
+[dependencies]
+laravel-rust-openapi = { path = "../laravel-rust-openapi" }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+```
+
+Use ordinary Laravel handler signatures:
 
 ```rust
 use laravel::prelude::*;
