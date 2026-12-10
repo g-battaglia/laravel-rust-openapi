@@ -5,7 +5,7 @@ use laravel_rust_openapi::{self as openapi, ApiRouter, OpenApiServiceProvider};
 #[openapi::input]
 #[validate(anyone)]
 struct CreateArticle {
-    #[validate(required, max_length(5))]
+    #[validate(required, max_length(5), one_of("short", "draft", "ééééé"))]
     title: String,
     #[validate(min_value(1), max_value(10))]
     rating: u32,
@@ -99,6 +99,7 @@ async fn macro_constraints_match_runtime(app: Application) {
     let doc = response.json();
     let fields = &doc["components"]["schemas"]["Input_CreateArticle"]["properties"];
     assert_eq!(fields["title"]["maxLength"], 5);
+    assert_eq!(fields["title"]["enum"], json!(["short", "draft", "ééééé"]));
     assert_eq!(fields["rating"]["minimum"], 1);
     assert_eq!(fields["rating"]["maximum"], 10);
     app.post("/api/articles")
@@ -113,6 +114,14 @@ async fn macro_constraints_match_runtime(app: Application) {
         .json(json!({"title":"short","rating":11}))
         .await
         .assert_status(422);
+    app.post("/api/articles")
+        .json(json!({"title":"other","rating":5}))
+        .await
+        .assert_status(422);
+    app.post("/api/articles")
+        .json(json!({"title":"ééééé","rating":5}))
+        .await
+        .assert_status(201);
     assert_eq!(app.get("/api/articles?page=3").await.json(), json!(3));
     let post = &doc["paths"]["/api/form"]["post"];
     assert!(

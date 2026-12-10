@@ -22,7 +22,7 @@ Experimental, targeting Laravel for Rust 0.3.0. Not an official Laravel package.
 Add the package to your Laravel for Rust 0.3.0 application:
 
 ```sh
-cargo add laravel-rust-openapi@0.0.2
+cargo add laravel-rust-openapi@0.0.3
 cargo add schemars@1.2
 cargo add serde --features derive
 ```
@@ -152,7 +152,19 @@ Use `.root_routes(...)` for documented routes outside the API group, `.schema_en
 
 ## Limitations
 
-Laravel 0.3 exposes the compiled route table but not typed handler signatures through it. The opt-in `ApiRouter` wrapper collects type metadata at registration time while delegating the actual route to Laravel. It does not implement an HTTP server or run handlers to discover schemas. The provider owns the documented API prefix; do not change it independently. The package currently expects named struct query/path parameters and a single JSON request body. Laravel validation attributes and custom validation rules are not automatically inferred by Schemars; document extra constraints when necessary. Non-JSON request forms, raw requests, streaming responses, model-binding types, and custom extractors need explicit support. Authentication cannot be deduced reliably from types. Opaque routes can remain on the ordinary Laravel router.
+Laravel 0.3 exposes the compiled route table but not typed handler signatures through it. The opt-in `ApiRouter` wrapper collects type metadata at registration time while delegating the actual route to Laravel. It does not implement an HTTP server or run handlers to discover schemas. The provider owns the documented API prefix; do not change it independently. The package expects named struct query/path parameters and at most one body extractor. The optional DTO macros translate supported literal rules; the plain Schemars derive does not infer Laravel rules. Raw requests, arbitrary model bindings, custom extractors and dynamic response media/status need explicit metadata or imported contracts. Authentication cannot be deduced reliably from types. Opaque routes can remain on the ordinary Laravel router.
+
+| Capability | Documented automatically | Explicit metadata or limitation |
+|---|---|---|
+| JSON and typed models | Serde/Schemars, literal macro bounds | Dynamic and conditional validation, coercion |
+| Query and path | Named structs | Complex query serialization and model binding |
+| Form, multipart, headers, cookies | Opt-in typed adapters | File constraints and opaque request bodies |
+| Responses | JSON, static status, HTML, SSE, JSON streams | Dynamic media/status, custom errors, response headers |
+| Dependency injection and auth | Internal Laravel dependencies omitted | Security requirements are metadata only |
+| Routing | Typed methods, prefixes and imported operations | Domain-specific routes and opaque handlers |
+| Documentation | Swagger, optional ReDoc/Scalar, cached JSON and CLI | Renderer-specific customization |
+
+Migrating from 0.0.2 requires no DTO rewrite. Existing typed routes and imported contracts remain supported; invalid local references, duplicate operation IDs and unknown security requirements are now diagnosed. Enable additional UI features only if wanted. See [CHANGELOG.md](CHANGELOG.md).
 
 See [upstream proposal](UPSTREAM.md) for the path toward native integration. Feedback and contributions are welcome via [GitHub Issues](https://github.com/g-battaglia/laravel-rust-openapi/issues) or [Discussions](https://github.com/g-battaglia/laravel-rust-openapi/discussions).
 

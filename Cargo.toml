@@ -10,7 +10,10 @@ documentation = "https://docs.rs/laravel-rust-openapi"
 readme = "README.md"
 keywords = ["laravel", "openapi", "swagger", "api", "documentation"]
 categories = ["web-programming::http-server", "development-tools"]
-include = ["/src/**", "/assets/**", "/examples/**", "/tests/**", "/docs/*.png", "/README.md", "/LICENSE", "/UPSTREAM.md", "/Cargo.toml", "/Cargo.lock"]
+include = ["/src/**", "/assets/**", "/examples/**", "/tests/**", "/docs/*.png", "/README.md", "/LICENSE", "/UPSTREAM.md", "/CHANGELOG.md", "/BENCHMARK.md", "/Cargo.toml", "/Cargo.lock"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [workspace]
 members = ["macros"]
