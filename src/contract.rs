@@ -89,5 +89,93 @@ pub(crate) fn check_ids(document: &Value) -> Result<(), String> {
             }
         }
     }
+    validate_security(document)?;
+    validate_refs(document, document)?;
+    Ok(())
+}
+
+// Local pointers are checked without fetching anything from external hosts.
+// Instance data in defaults, examples, and enums is not interpreted as schemas.
+fn validate_refs(document: &Value, value: &Value) -> Result<(), String> {
+    match value {
+        Value::Object(fields) => {
+            if let Some(reference) = fields.get("$ref").and_then(Value::as_str)
+                && let Some(pointer) = reference.strip_prefix("#/")
+            {
+                let decoded = percent_encoding::percent_decode_str(pointer)
+                    .decode_utf8()
+                    .map_err(|_| "invalid OpenAPI reference encoding")?;
+                let pointer = format!("/{decoded}");
+                if document.pointer(&pointer).is_none() {
+                    return Err(format!("unresolved local reference {reference}"));
+                }
+            }
+            for (key, child) in fields {
+                if !matches!(
+                    key.as_str(),
+                    "example" | "examples" | "default" | "enum" | "const" | "value"
+                ) && !key.starts_with("x-")
+                {
+                    validate_refs(document, child)?;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                validate_refs(document, item)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_security(document: &Value) -> Result<(), String> {
+    fn requirement(value: &Value, schemes: &Value) -> Result<(), String> {
+        let requirements = value.as_array().ok_or("security must be an array")?;
+        for alternative in requirements {
+            for (name, scopes) in alternative
+                .as_object()
+                .ok_or("invalid security requirement")?
+            {
+                let scheme = schemes
+                    .get(name)
+                    .ok_or_else(|| format!("unknown security scheme {name}"))?;
+                let scopes = scopes.as_array().ok_or("invalid security scopes")?;
+                if scheme["type"] == "oauth2" {
+                    let flows = scheme["flows"].as_object().ok_or("invalid OAuth flows")?;
+                    for scope in scopes {
+                        let scope = scope.as_str().ok_or("invalid OAuth scope")?;
+                        if !flows
+                            .values()
+                            .any(|flow| flow["scopes"].get(scope).is_some())
+                        {
+                            return Err(format!("unknown OAuth scope {scope}"));
+                        }
+                    }
+                } else if scopes.iter().any(|scope| !scope.is_string()) {
+                    return Err("invalid security scope".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    let schemes = &document["components"]["securitySchemes"];
+    if let Some(security) = document.get("security") {
+        requirement(security, schemes)?;
+    }
+    for item in document["paths"]
+        .as_object()
+        .ok_or("expected paths object")?
+        .values()
+    {
+        for (method, operation) in item.as_object().ok_or("invalid path item")? {
+            if is_method(method)
+                && let Some(security) = operation.get("security")
+            {
+                requirement(security, schemes)?;
+            }
+        }
+    }
     Ok(())
 }
