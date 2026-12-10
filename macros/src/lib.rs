@@ -81,7 +81,9 @@ fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<T
 // Only map rules whose canonical JSON semantics match Schemars. Laravel still
 // executes the original rules; unsupported/dynamic rules are not converted.
 fn translate_rules(field: &mut syn::Field) -> syn::Result<()> {
+    let plain_string = matches!(&field.ty, syn::Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "String" && matches!(segment.arguments, syn::PathArguments::None)));
     let attrs = &mut field.attrs;
+    let mut allowed = None;
     let mut min_length: Option<Expr> = None;
     let mut max_length: Option<Expr> = None;
     let mut min_value: Option<Expr> = None;
@@ -100,6 +102,17 @@ fn translate_rules(field: &mut syn::Field) -> syn::Result<()> {
             let Meta::List(rule) = rule else {
                 continue;
             };
+            if plain_string && rule.path.is_ident("one_of") {
+                if let Ok(values) =
+                    rule.parse_args_with(Punctuated::<syn::LitStr, Token![,]>::parse_terminated)
+                {
+                    let values: Vec<_> = values.into_iter().collect();
+                    if !values.is_empty() {
+                        allowed = Some(values);
+                    }
+                }
+                continue;
+            }
             let target = if rule.path.is_ident("min_length") || rule.path.is_ident("min_items") {
                 &mut min_length
             } else if rule.path.is_ident("max_length") || rule.path.is_ident("max_items") {
@@ -112,11 +125,15 @@ fn translate_rules(field: &mut syn::Field) -> syn::Result<()> {
                 continue;
             };
             if let Ok(value) = syn::parse2::<Expr>(rule.tokens)
-                && matches!(value, Expr::Lit(_) | Expr::Unary(_))
+                && (matches!(&value, Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_)))
+                    || matches!(&value, Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) && matches!(&*unary.expr, Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_)))))
             {
                 *target = Some(value);
             }
         }
+    }
+    if let Some(values) = allowed {
+        attrs.push(syn::parse_quote!(#[schemars(extend("enum" = [#(#values),*]))]));
     }
     for (kind, min, max) in [
         ("length", min_length, max_length),
