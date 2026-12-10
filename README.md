@@ -1,10 +1,14 @@
 # Laravel Rust OpenAPI
 
-**Code-first OpenAPI and interactive API documentation for Laravel for Rust.**
+![Laravel Rust OpenAPI — Your handlers. Your API docs.](https://raw.githubusercontent.com/g-battaglia/laravel-rust-openapi/main/docs/banner.png)
+
+[![crates.io](https://img.shields.io/crates/v/laravel-rust-openapi.svg)](https://crates.io/crates/laravel-rust-openapi) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-openapi)](https://docs.rs/laravel-rust-openapi) [![CI](https://github.com/g-battaglia/laravel-rust-openapi/actions/workflows/ci.yml/badge.svg)](https://github.com/g-battaglia/laravel-rust-openapi/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Your handlers. Your API docs.** Code-first OpenAPI and interactive Swagger UI for Laravel for Rust.
 
 An independent, community package that turns typed Laravel handlers into an OpenAPI 3.1 document at route registration time. Inspired by FastAPI, it keeps the API contract close to the code: no endpoint annotations, duplicated route definitions, or handwritten OpenAPI files.
 
-![Swagger UI generated from the example application's typed Laravel handlers](docs/swagger-ui.png)
+![Swagger UI generated from the example application's typed Laravel handlers](https://raw.githubusercontent.com/g-battaglia/laravel-rust-openapi/main/docs/swagger-ui.png)
 
 - Generate request and response schemas from Rust types with Schemars.
 - Register real Laravel routes through a lightweight, opt-in `ApiRouter`.
@@ -15,14 +19,15 @@ Experimental, targeting Laravel for Rust 0.3.0. Not an official Laravel package.
 
 ## Usage
 
-Add the package to your Laravel application. It is not yet published on crates.io; use a local checkout or an authorized Git dependency pinned to a revision. DTOs need `serde` and `schemars`.
+Add the package to your Laravel for Rust 0.3.0 application:
 
-```toml
-[dependencies]
-laravel-rust-openapi = { path = "../laravel-rust-openapi" }
-schemars = "1.2"
-serde = { version = "1", features = ["derive"] }
+```sh
+cargo add laravel-rust-openapi@0.0.1
+cargo add schemars@1.2
+cargo add serde --features derive
 ```
+
+DTOs use `JsonSchema` for schema generation and the usual Laravel and Serde traits for HTTP handling.
 
 Use ordinary Laravel handler signatures:
 
@@ -57,7 +62,7 @@ fn main() -> std::process::ExitCode {
 
 The real route is `POST /api/articles`. There is no request/response declaration per route. `JsonSchema` supplies schema information unavailable through Rust's runtime reflection. Use `#[derive(JsonSchema)]` on DTOs and their nested types; Serde controls their wire representation.
 
-Run the example:
+Try the complete demo from this repository:
 
 ```sh
 cargo run --locked --example demo -- serve --host 127.0.0.1 --port 8000
@@ -68,7 +73,7 @@ Open `http://127.0.0.1:8000/docs`. The document is available at `/openapi.json`;
 ## Supported contracts
 
 - `Json<T>`, `Valid<T>`, `ValidRequest<T>`, `Query<T>`, `Params<T>`; `Inject<T>` is not an HTTP parameter.
-- `Json<T>`, `Result<T, E>`, text, and dynamic status/response types. Result errors and arbitrary statuses have a generic default response unless overridden.
+- `Json<T>`, `Created<T>`, `NoContent`, `Result<T, E>`, text, and dynamic status/response types. Result errors and arbitrary statuses have a generic default response unless overridden.
 - Nested models, arrays, enums, nullable fields and Serde renames. Request and response schemas have separate component namespaces because serialization and deserialization may differ.
 - Native Laravel API middleware group and nested prefixes via `router.prefix("/v1", |router| { ... })`. `api_prefix` configures the application's API prefix; do not separately override it with Laravel's `Routing::api_prefix`. Ordinary undocumented routes can use the native Laravel router.
 - Optional per-route `summary`, `description`, `tags`, `operation_id`, `response`, `security` overrides and `route()` for Laravel middleware. Global security schemes/requirements are configured explicitly on the provider, not inferred from middleware. The provider enables docs only when `.docs_enabled(true)` is set; use `.protect_docs(|route| { ... })` to apply a middleware to every docs route and asset. `.docs_paths("/spec.json", "/reference")` changes the URLs.
@@ -78,6 +83,6 @@ Open `http://127.0.0.1:8000/docs`. The document is available at `/openapi.json`;
 
 Laravel 0.3 exposes the compiled route table but not typed handler signatures through it. The opt-in `ApiRouter` wrapper collects type metadata at registration time while delegating the actual route to Laravel. It does not implement an HTTP server or run handlers to discover schemas. The provider owns the documented API prefix; do not change it independently. The package currently expects named struct query/path parameters and a single JSON request body. Laravel validation attributes and custom validation rules are not automatically inferred by Schemars; document extra constraints when necessary. Non-JSON request forms, raw requests, streaming responses, model-binding types, and custom extractors need explicit support. Authentication cannot be deduced reliably from types. Opaque routes can remain on the ordinary Laravel router.
 
-See [upstream proposal](UPSTREAM.md) for the path toward native integration.
+See [upstream proposal](UPSTREAM.md) for the path toward native integration. Feedback and contributions are welcome via [GitHub Issues](https://github.com/g-battaglia/laravel-rust-openapi/issues) or [Discussions](https://github.com/g-battaglia/laravel-rust-openapi/discussions).
 
 Swagger UI 5.32.6 assets are bundled from the upstream distribution provided by `utoipa-swagger-ui-vendored 0.2.0`. Their Apache-2.0 license and notice are in `assets/`. The UI does not contact a remote validator or load a CDN. Library code is MIT.

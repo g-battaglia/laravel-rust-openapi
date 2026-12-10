@@ -1,6 +1,6 @@
 # Proposal: optional typed route metadata in Laravel Rust
 
-This is a private design note, not an upstream issue or an announced API.
+This is a design proposal for future framework integration, not an official Laravel API or an upstream pull request.
 
 ## Motivation
 
