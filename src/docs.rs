@@ -41,15 +41,28 @@ pub async fn index(document: Inject<OpenApiDocument>) -> Response {
         .with_header("content-type", "text/html; charset=utf-8")
 }
 
+#[cfg(any(feature = "swagger", feature = "redoc", feature = "scalar"))]
+fn static_asset(bytes: &'static [u8], media_type: &'static str) -> Response {
+    Response::from_http(axum::http::Response::new(axum::body::Body::from(
+        axum::body::Bytes::from_static(bytes),
+    )))
+    .with_header("content-type", media_type)
+    .with_header("cache-control", "private, no-cache")
+}
+
 #[cfg(feature = "swagger")]
 pub async fn bundle() -> Response {
-    Response::new(include_str!("../assets/swagger-ui-bundle.js"))
-        .with_header("content-type", "application/javascript; charset=utf-8")
+    static_asset(
+        include_bytes!("../assets/swagger-ui-bundle.js"),
+        "application/javascript; charset=utf-8",
+    )
 }
 #[cfg(feature = "swagger")]
 pub async fn style() -> Response {
-    Response::new(include_str!("../assets/swagger-ui.css"))
-        .with_header("content-type", "text/css; charset=utf-8")
+    static_asset(
+        include_bytes!("../assets/swagger-ui.css"),
+        "text/css; charset=utf-8",
+    )
 }
 #[cfg(feature = "swagger")]
 pub async fn init(document: Inject<OpenApiDocument>) -> Response {
@@ -77,8 +90,10 @@ pub async fn redoc(document: Inject<OpenApiDocument>) -> Response {
 }
 #[cfg(feature = "redoc")]
 pub async fn redoc_bundle() -> Response {
-    Response::new(include_str!("../assets/redoc/redoc.js"))
-        .with_header("content-type", "application/javascript; charset=utf-8")
+    static_asset(
+        include_bytes!("../assets/redoc/redoc.js"),
+        "application/javascript; charset=utf-8",
+    )
 }
 #[cfg(feature = "redoc")]
 pub async fn redoc_init(document: Inject<OpenApiDocument>) -> Response {
@@ -100,8 +115,10 @@ pub async fn scalar(document: Inject<OpenApiDocument>) -> Response {
 }
 #[cfg(feature = "scalar")]
 pub async fn scalar_bundle() -> Response {
-    Response::new(include_str!("../assets/scalar/scalar.js"))
-        .with_header("content-type", "application/javascript; charset=utf-8")
+    static_asset(
+        include_bytes!("../assets/scalar/scalar.js"),
+        "application/javascript; charset=utf-8",
+    )
 }
 #[cfg(feature = "scalar")]
 pub async fn scalar_init(document: Inject<OpenApiDocument>) -> Response {
