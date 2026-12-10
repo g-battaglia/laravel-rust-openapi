@@ -1,9 +1,15 @@
 use crate::Schemas;
 use laravel::{
+    auth::{Auth, Authenticatable, Authenticated},
+    config::Section,
     container::Inject,
-    http::{Created, Json, NoContent, Query, QueryInput, Response, StatusCode},
+    http::{
+        Created, Download, File, Json, JsonStream, NoContent, Query, QueryInput, Redirect,
+        RequestId, Response, StatusCode, Streamed, sse::EventStream,
+    },
     routing::Params,
     validation::{Valid, ValidRequest, ValidatesRequest},
+    view::Html,
 };
 use schemars::JsonSchema;
 use serde_json::{Value, json};
@@ -18,10 +24,13 @@ pub struct Operation {
 
 impl Operation {
     pub fn json_body<T: JsonSchema>(&mut self, schemas: &mut Schemas) {
+        self.body("application/json", schemas.input::<T>(), true);
+    }
+
+    pub fn body(&mut self, media_type: &str, schema: Value, required: bool) {
         assert!(self.body.is_none(), "only one body extractor is supported");
-        self.body = Some(
-            json!({"required": true, "content": {"application/json": {"schema": schemas.input::<T>()}}}),
-        );
+        self.body =
+            Some(json!({"required": required, "content": {media_type: {"schema": schema}}}));
     }
 
     pub fn json_response<T: JsonSchema>(&mut self, schemas: &mut Schemas, status: &str) {
@@ -29,6 +38,14 @@ impl Operation {
     }
 
     pub fn parameter(&mut self, parameter: Value) {
+        assert!(
+            !self
+                .parameters
+                .iter()
+                .any(|existing| existing["name"] == parameter["name"]
+                    && existing["in"] == parameter["in"]),
+            "duplicate HTTP parameter"
+        );
         self.parameters.push(parameter);
     }
 
@@ -60,15 +77,32 @@ impl<T: JsonSchema + ValidatesRequest> ApiInput for ValidRequest<T> {
 }
 impl<T: JsonSchema + QueryInput> ApiInput for Query<T> {
     fn describe(op: &mut Operation, schemas: &mut Schemas) {
-        op.parameters.extend(schemas.parameters::<T>("query"));
+        for parameter in schemas.parameters::<T>("query") {
+            op.parameter(parameter);
+        }
     }
 }
 impl<T: JsonSchema> ApiInput for Params<T> {
     fn describe(op: &mut Operation, schemas: &mut Schemas) {
-        op.parameters.extend(schemas.parameters::<T>("path"));
+        for parameter in schemas.parameters::<T>("path") {
+            op.parameter(parameter);
+        }
     }
 }
 impl<T: ?Sized> ApiInput for Inject<T> {
+    fn describe(_: &mut Operation, _: &mut Schemas) {}
+}
+
+impl<T> ApiInput for Section<T> {
+    fn describe(_: &mut Operation, _: &mut Schemas) {}
+}
+impl ApiInput for RequestId {
+    fn describe(_: &mut Operation, _: &mut Schemas) {}
+}
+impl<T: Authenticatable> ApiInput for Auth<T> {
+    fn describe(_: &mut Operation, _: &mut Schemas) {}
+}
+impl<T: Authenticatable> ApiInput for Authenticated<T> {
     fn describe(_: &mut Operation, _: &mut Schemas) {}
 }
 
@@ -124,6 +158,29 @@ impl ApiOutput for &'static str {
         String::describe(op, schemas);
     }
 }
+
+impl ApiOutput for Html {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("200", json!({"description":"HTML response","content":{"text/html":{"schema":{"type":"string"}}}}));
+    }
+}
+impl ApiOutput for EventStream {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("200", json!({"description":"Server-sent events","content":{"text/event-stream":{"schema":{"type":"string"}}}}));
+    }
+}
+impl ApiOutput for JsonStream {
+    fn describe(op: &mut Operation, _: &mut Schemas) {
+        op.response("200", json!({"description":"Streaming JSON array","content":{"application/json":{"schema":{"type":"array","items":{}}}}}));
+    }
+}
+macro_rules! opaque_response {
+    ($ty:ty, $description:literal) => { impl ApiOutput for $ty { fn describe(op: &mut Operation, _: &mut Schemas) { op.response("default", json!({"description":$description})); } } };
+}
+opaque_response!(Redirect, "Redirect (status and location are dynamic)");
+opaque_response!(File, "File response (status and media type are dynamic)");
+opaque_response!(Download, "Download (media type is dynamic)");
+opaque_response!(Streamed, "Streaming response (media type is dynamic)");
 
 /// Type-level bridge for async functions. It does not call the handler.
 #[diagnostic::on_unimplemented(

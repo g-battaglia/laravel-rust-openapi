@@ -48,6 +48,40 @@ impl<'a> ApiRouter<'a> {
             .group(|router| routes(&mut ApiRouter::new(router, registry, prefix)));
     }
 
+    /// Apply a native middleware exclusion to the enclosed documented routes.
+    pub fn without_middleware<M: 'static>(&mut self, routes: impl FnOnce(&mut ApiRouter<'_>)) {
+        let prefix = self.prefix.clone();
+        let registry = &mut *self.registry;
+        self.router
+            .without_middleware::<M>()
+            .group(|router| routes(&mut ApiRouter::new(router, registry, prefix)));
+    }
+
+    /// Use Laravel's normal scoped model bindings for this group.
+    pub fn scope_bindings(&mut self, routes: impl FnOnce(&mut ApiRouter<'_>)) {
+        let prefix = self.prefix.clone();
+        let registry = &mut *self.registry;
+        self.router
+            .scope_bindings()
+            .group(|router| routes(&mut ApiRouter::new(router, registry, prefix)));
+    }
+
+    pub fn head<H, T, A>(&mut self, path: &str, handler: H) -> DocumentedRoute<'_>
+    where
+        H: Handler<T> + ApiHandler<A>,
+        T: 'static,
+    {
+        self.on(Method::HEAD, path, handler)
+    }
+
+    pub fn trace<H, T, A>(&mut self, path: &str, handler: H) -> DocumentedRoute<'_>
+    where
+        H: Handler<T> + ApiHandler<A>,
+        T: 'static,
+    {
+        self.on(Method::TRACE, path, handler)
+    }
+
     pub fn get<H, T, A>(&mut self, path: &str, handler: H) -> DocumentedRoute<'_>
     where
         H: Handler<T> + ApiHandler<A>,
@@ -247,6 +281,14 @@ impl DocumentedRoute<'_> {
     pub fn response(&mut self, status: &str, response: Value) -> &mut Self {
         self.operation["responses"][status] = response;
         self
+    }
+    /// Attach arbitrary specification metadata (for example links or externalDocs).
+    pub fn metadata(&mut self, key: &str, value: Value) -> &mut Self {
+        self.operation[key] = value;
+        self
+    }
+    pub fn deprecated(&mut self, deprecated: bool) -> &mut Self {
+        self.metadata("deprecated", json!(deprecated))
     }
     pub fn operation_id(&mut self, id: &str) -> &mut Self {
         self.operation["operationId"] = json!(id);

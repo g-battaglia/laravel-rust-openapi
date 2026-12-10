@@ -17,14 +17,54 @@ use std::{
 /// An immutable document belonging to the current Laravel application.
 #[derive(Clone)]
 pub struct OpenApiDocument {
-    value: Arc<OnceLock<Value>>,
+    value: Arc<OnceLock<Snapshot>>,
     pub(crate) schema_path: String,
+    #[cfg(feature = "swagger")]
     pub(crate) docs_path: String,
+    #[cfg(feature = "swagger")]
     ui_enabled: bool,
+    #[cfg(feature = "swagger")]
     aliases: Vec<String>,
+    paths: Arc<Vec<String>>,
+    #[cfg(feature = "redoc")]
+    pub(crate) redoc_path: Option<String>,
+    #[cfg(feature = "scalar")]
+    pub(crate) scalar_path: Option<String>,
+}
+
+struct Snapshot {
+    value: Value,
+    bytes: axum::body::Bytes,
+    etag: String,
+}
+
+impl Snapshot {
+    fn new(value: Value) -> Self {
+        use sha2::{Digest, Sha256};
+        let bytes = axum::body::Bytes::from(serde_json::to_vec(&value).expect("serialize OpenAPI"));
+        use std::fmt::Write;
+        let mut etag = String::from("\"");
+        for byte in Sha256::digest(&bytes) {
+            write!(&mut etag, "{byte:02x}").expect("write to string");
+        }
+        etag.push('"');
+        Self { value, bytes, etag }
+    }
 }
 impl OpenApiDocument {
     pub fn value(&self) -> &Value {
+        &self.snapshot().value
+    }
+
+    pub fn json_bytes(&self) -> axum::body::Bytes {
+        self.snapshot().bytes.clone()
+    }
+
+    pub fn etag(&self) -> &str {
+        &self.snapshot().etag
+    }
+
+    fn snapshot(&self) -> &Snapshot {
         self.value
             .get()
             .expect("documented routes have not been registered")
@@ -33,13 +73,7 @@ impl OpenApiDocument {
     /// Paths needed to bootstrap the interactive documentation, suitable for an
     /// application's explicit documentation-only authentication exception.
     pub fn is_documentation_path(&self, path: &str) -> bool {
-        self.ui_enabled
-            && (path == self.schema_path
-                || path == self.docs_path
-                || self.aliases.iter().any(|alias| alias == path)
-                || ["swagger-ui.css", "swagger-ui-bundle.js", "init.js"]
-                    .iter()
-                    .any(|asset| path == join(&self.docs_path, asset)))
+        self.paths.iter().any(|candidate| candidate == path)
     }
 }
 
@@ -55,6 +89,10 @@ pub struct OpenApiServiceProvider {
     contract: Option<&'static Value>,
     enabled: bool,
     schema_enabled: bool,
+    #[cfg(feature = "redoc")]
+    redoc_path: Option<String>,
+    #[cfg(feature = "scalar")]
+    scalar_path: Option<String>,
     schema_path: String,
     docs_path: String,
     aliases: Vec<String>,
@@ -73,6 +111,10 @@ impl OpenApiServiceProvider {
             contract: None,
             enabled: false,
             schema_enabled: false,
+            #[cfg(feature = "redoc")]
+            redoc_path: None,
+            #[cfg(feature = "scalar")]
+            scalar_path: None,
             schema_path: "/openapi.json".into(),
             docs_path: "/docs".into(),
             aliases: Vec::new(),
@@ -98,9 +140,27 @@ impl OpenApiServiceProvider {
         self
     }
     pub fn docs_enabled(mut self, enabled: bool) -> Self {
+        assert!(
+            !enabled || cfg!(feature = "swagger"),
+            "enable the swagger Cargo feature"
+        );
         self.enabled = enabled;
         self
     }
+    /// Serve the bundled ReDoc reference at a local path.
+    #[cfg(feature = "redoc")]
+    pub fn redoc(mut self, path: &str) -> Self {
+        self.redoc_path = Some(safe_path(path));
+        self
+    }
+
+    /// Serve the bundled Scalar API reference at a local path.
+    #[cfg(feature = "scalar")]
+    pub fn scalar(mut self, path: &str) -> Self {
+        self.scalar_path = Some(safe_path(path));
+        self
+    }
+
     /// Expose the JSON endpoint even if the interactive UI is disabled.
     pub fn schema_enabled(mut self, enabled: bool) -> Self {
         self.schema_enabled = enabled;
@@ -130,6 +190,12 @@ impl OpenApiServiceProvider {
         self.security = Some((schemes, requirements));
         self
     }
+    /// Install typed OpenAPI security descriptions. Does not install authentication middleware.
+    pub fn security_config(self, security: crate::Security) -> Self {
+        let (schemes, requirements) = security.into_parts();
+        self.security(schemes, requirements)
+    }
+
     /// Describe alternative API-key header names without embedding actual keys.
     pub fn api_key_headers(self, headers: &[String], anonymous: bool) -> Self {
         let schemes: Map<String, Value> = headers
@@ -158,12 +224,46 @@ impl OpenApiServiceProvider {
 
 impl ServiceProvider for OpenApiServiceProvider {
     fn register(&self, app: &mut Registrar) {
+        let mut paths = Vec::new();
+        if self.enabled {
+            paths.push(self.docs_path.clone());
+            paths.extend(self.aliases.iter().cloned());
+            paths.extend(
+                ["swagger-ui.css", "swagger-ui-bundle.js", "init.js"]
+                    .map(|asset| join(&self.docs_path, asset)),
+            );
+        }
+        #[cfg(feature = "redoc")]
+        if let Some(path) = &self.redoc_path {
+            paths.extend([path.clone(), join(path, "redoc.js"), join(path, "init.js")]);
+        }
+        #[cfg(feature = "scalar")]
+        if let Some(path) = &self.scalar_path {
+            paths.extend([path.clone(), join(path, "scalar.js"), join(path, "init.js")]);
+        }
+        let has_ui = !paths.is_empty();
+        if has_ui {
+            paths.push(self.schema_path.clone());
+        }
+        assert_eq!(
+            paths.iter().collect::<std::collections::HashSet<_>>().len(),
+            paths.len(),
+            "documentation paths collide"
+        );
         let document = OpenApiDocument {
             value: Arc::new(OnceLock::new()),
             schema_path: self.schema_path.clone(),
+            #[cfg(feature = "swagger")]
             docs_path: self.docs_path.clone(),
+            #[cfg(feature = "swagger")]
             ui_enabled: self.enabled,
+            #[cfg(feature = "swagger")]
             aliases: self.aliases.clone(),
+            paths: Arc::new(paths),
+            #[cfg(feature = "redoc")]
+            redoc_path: self.redoc_path.clone(),
+            #[cfg(feature = "scalar")]
+            scalar_path: self.scalar_path.clone(),
         };
         app.instance(document.clone());
         app.discover(env!("CARGO_CRATE_NAME"));
@@ -199,12 +299,13 @@ impl ServiceProvider for OpenApiServiceProvider {
                 json!({"openapi":"3.1.0","info":{"title":title,"version":version},"paths":paths,"components":{"schemas":registry.schemas.components(),"securitySchemes":schemes},"security":security})
             };
             crate::contract::check_ids(&schema).unwrap_or_else(|error|panic!("OpenAPI contract mismatch: {error}"));
-            assert!(value.set(schema).is_ok(),"documented routes registered twice");
+            assert!(value.set(Snapshot::new(schema)).is_ok(),"documented routes registered twice");
         });
-        if self.enabled || self.schema_enabled {
+        if has_ui || self.schema_enabled {
             let protect = self.protect;
             app.routing().routes(move |router: &mut Router| {
                 protect(router.get(&document.schema_path, docs::schema));
+                #[cfg(feature = "swagger")]
                 if document.ui_enabled {
                     protect(router.get(&document.docs_path, docs::index));
                     for alias in &document.aliases {
@@ -216,6 +317,18 @@ impl ServiceProvider for OpenApiServiceProvider {
                         docs::bundle,
                     ));
                     protect(router.get(&join(&document.docs_path, "init.js"), docs::init));
+                }
+                #[cfg(feature = "redoc")]
+                if let Some(path) = &document.redoc_path {
+                    protect(router.get(path, docs::redoc));
+                    protect(router.get(&join(path, "redoc.js"), docs::redoc_bundle));
+                    protect(router.get(&join(path, "init.js"), docs::redoc_init));
+                }
+                #[cfg(feature = "scalar")]
+                if let Some(path) = &document.scalar_path {
+                    protect(router.get(path, docs::scalar));
+                    protect(router.get(&join(path, "scalar.js"), docs::scalar_bundle));
+                    protect(router.get(&join(path, "init.js"), docs::scalar_init));
                 }
             });
         }

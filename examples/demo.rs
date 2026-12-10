@@ -71,8 +71,14 @@ fn routes(router: &mut ApiRouter<'_>) {
 fn main() -> std::process::ExitCode {
     Application::configure()
         .with_providers(|providers| {
-            providers
-                .add(OpenApiServiceProvider::new("Articles", "1.0.0", routes).docs_enabled(true));
+            let provider = OpenApiServiceProvider::new("Articles", "1.0.0", routes)
+                .schema_enabled(true)
+                .docs_enabled(cfg!(feature = "swagger"));
+            #[cfg(feature = "redoc")]
+            let provider = provider.redoc("/redoc");
+            #[cfg(feature = "scalar")]
+            let provider = provider.scalar("/scalar");
+            providers.add(provider);
         })
         .with_services(|services| {
             services.instance(Articles);

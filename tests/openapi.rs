@@ -86,7 +86,8 @@ fn create(enabled: bool, prefix: &'static str) -> Application {
             providers.add(
                 OpenApiServiceProvider::new("Articles", "1.0.0", routes)
                     .api_prefix(prefix)
-                    .docs_enabled(enabled),
+                    .schema_enabled(enabled)
+                    .docs_enabled(enabled && cfg!(feature = "swagger")),
             );
         })
         .with_services(|app| {
@@ -100,6 +101,7 @@ fn create(enabled: bool, prefix: &'static str) -> Application {
         })
         .create()
 }
+#[cfg(feature = "swagger")]
 #[laravel::http::middleware]
 async fn protect(request: Request, next: laravel::http::Next) -> Response {
     if request.header("x-docs-test") == Some("allowed") {
@@ -109,6 +111,7 @@ async fn protect(request: Request, next: laravel::http::Next) -> Response {
     }
 }
 
+#[cfg(feature = "swagger")]
 fn protected_app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -125,6 +128,7 @@ fn protected_app() -> Application {
         .create()
 }
 
+#[cfg(feature = "swagger")]
 #[laravel::test(app = protected_app)]
 async fn docs_and_assets_use_the_same_middleware(app: Application) {
     for path in [
@@ -207,10 +211,13 @@ async fn generated_contract_matches_runtime(app: Application) {
         .json(json!({"title":"Draft"}))
         .await
         .assert_ok();
-    app.get("/docs").await.assert_ok();
-    app.get("/docs/swagger-ui.css").await.assert_ok();
-    app.get("/docs/swagger-ui-bundle.js").await.assert_ok();
-    app.get("/docs/init.js").await.assert_ok();
+    #[cfg(feature = "swagger")]
+    {
+        app.get("/docs").await.assert_ok();
+        app.get("/docs/swagger-ui.css").await.assert_ok();
+        app.get("/docs/swagger-ui-bundle.js").await.assert_ok();
+        app.get("/docs/init.js").await.assert_ok();
+    }
     let path = std::env::temp_dir().join(format!(
         "laravel-openapi-{}-export.json",
         std::process::id()

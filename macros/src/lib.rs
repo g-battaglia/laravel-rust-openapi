@@ -1,0 +1,134 @@
+//! DTO attributes combining Laravel validation and Schemars derives.
+use proc_macro::TokenStream;
+use proc_macro_crate::{FoundCrate, crate_name};
+use proc_macro2::TokenStream as Tokens;
+use quote::{format_ident, quote};
+use syn::{Attribute, DeriveInput, Expr, Meta, Token, parse_macro_input, punctuated::Punctuated};
+
+fn package_path() -> syn::Result<Tokens> {
+    match crate_name("laravel-rust-openapi") {
+        Ok(FoundCrate::Name(name)) => {
+            let name = format_ident!("{name}");
+            Ok(quote!(::#name))
+        }
+        // The library also aliases itself for use in examples and doctests.
+        Ok(FoundCrate::Itself) => Ok(quote!(::laravel_rust_openapi)),
+        Err(error) => Err(syn::Error::new(proc_macro2::Span::call_site(), error)),
+    }
+}
+
+#[proc_macro_attribute]
+pub fn input(args: TokenStream, item: TokenStream) -> TokenStream {
+    expand(args, item, Kind::Input)
+}
+#[proc_macro_attribute]
+pub fn query(args: TokenStream, item: TokenStream) -> TokenStream {
+    expand(args, item, Kind::Query)
+}
+#[proc_macro_attribute]
+pub fn output(args: TokenStream, item: TokenStream) -> TokenStream {
+    expand(args, item, Kind::Output)
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Input,
+    Query,
+    Output,
+}
+
+fn expand(args: TokenStream, item: TokenStream, kind: Kind) -> TokenStream {
+    let item = parse_macro_input!(item as DeriveInput);
+    expand_item(args.into(), item, kind)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+fn expand_item(args: Tokens, mut item: DeriveInput, kind: Kind) -> syn::Result<Tokens> {
+    let path = package_path()?;
+    let schemars_path = format!("{}::__private::schemars", path.to_string().replace(' ', ""));
+    let serde_path = format!("{}::__private::serde", path.to_string().replace(' ', ""));
+    if !matches!(kind, Kind::Input) && !args.is_empty() {
+        return Err(syn::Error::new_spanned(args, "unexpected macro arguments"));
+    }
+    if !matches!(kind, Kind::Output) {
+        let syn::Data::Struct(data) = &mut item.data else {
+            return Err(syn::Error::new_spanned(
+                &item.ident,
+                "Laravel input/query requires a struct",
+            ));
+        };
+        for field in &mut data.fields {
+            translate_rules(&mut field.attrs)?;
+        }
+    }
+    // Laravel owns its Deserialize/Validate expansion. Schemars needs the
+    // explicit crate path so downstream users do not have to add another dependency.
+    item.attrs
+        .push(syn::parse_quote!(#[derive(#path::JsonSchema)]));
+    item.attrs
+        .push(syn::parse_quote!(#[schemars(crate = #schemars_path)]));
+    let attr = match kind {
+        Kind::Input => quote!(#[::laravel::input(#args)]),
+        Kind::Query => quote!(#[::laravel::query]),
+        Kind::Output => {
+            quote!(#[derive(#path::__private::serde::Serialize)] #[serde(crate = #serde_path)])
+        }
+    };
+    Ok(quote!(#attr #item))
+}
+
+// Only map rules whose canonical JSON semantics match Schemars. Laravel still
+// executes the original rules; unsupported/dynamic rules are not converted.
+fn translate_rules(attrs: &mut Vec<Attribute>) -> syn::Result<()> {
+    let mut min_length: Option<Expr> = None;
+    let mut max_length: Option<Expr> = None;
+    let mut min_value: Option<Expr> = None;
+    let mut max_value: Option<Expr> = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
+        let Meta::List(list) = &attr.meta else {
+            continue;
+        };
+        // Laravel permits arbitrary expressions in custom rule syntax. Do not
+        // reject syntax that only Laravel understands or attempt to execute it.
+        let Ok(rules) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        else {
+            continue;
+        };
+        for rule in rules {
+            let Meta::List(rule) = rule else {
+                continue;
+            };
+            let target = if rule.path.is_ident("min_length") {
+                &mut min_length
+            } else if rule.path.is_ident("max_length") {
+                &mut max_length
+            } else if rule.path.is_ident("min_value") {
+                &mut min_value
+            } else if rule.path.is_ident("max_value") {
+                &mut max_value
+            } else {
+                continue;
+            };
+            if let Ok(value) = syn::parse2::<Expr>(rule.tokens) {
+                *target = Some(value);
+            }
+        }
+    }
+    for (kind, min, max) in [
+        ("length", min_length, max_length),
+        ("range", min_value, max_value),
+    ] {
+        let kind = format_ident!("{kind}");
+        let min = min.map(|v| quote!(min = #v));
+        let max = max.map(|v| quote!(max = #v));
+        match (min, max) {
+            (Some(min), Some(max)) => attrs.push(syn::parse_quote!(#[schemars(#kind(#min, #max))])),
+            (Some(bound), None) | (None, Some(bound)) => {
+                attrs.push(syn::parse_quote!(#[schemars(#kind(#bound))]))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
