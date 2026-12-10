@@ -253,3 +253,82 @@ async fn documents_are_per_app_and_docs_are_opt_in(app: Application) {
             .is_none()
     );
 }
+
+fn imported_contract() -> &'static Value {
+    static DOC: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DOC.get_or_init(|| json!({
+        "openapi":"3.1.0", "info":{"title":"Imported","version":"1"},
+        "paths":{
+            "/api/echo":{"post":{"operationId":"echo","security":[{"old":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object"}}}},"responses":{"200":{"description":"OK"}}}},
+            "/health":{"get":{"operationId":"health","security":[],"responses":{"200":{"description":"OK"}}}}
+        },"components":{"securitySchemes":{"old":{"type":"apiKey","name":"Old-Key","in":"header"}}}
+    }))
+}
+async fn raw_echo(request: Request) -> Json<Value> {
+    Json(serde_json::from_slice(request.content().unwrap().as_ref()).unwrap())
+}
+fn imported_routes(router: &mut ApiRouter<'_>) {
+    router.contract_post("/echo", raw_echo);
+}
+fn imported_root(router: &mut ApiRouter<'_>) {
+    router.contract_get("/health", plain);
+}
+fn imported_app() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|p| {
+            p.add(
+                OpenApiServiceProvider::new("Ignored", "1", imported_routes)
+                    .with_contract(imported_contract())
+                    .root_routes(imported_root)
+                    .schema_enabled(true)
+                    .api_key_headers(&["X-Key".into(), "X-Other".into()], false),
+            );
+        })
+        .create()
+}
+#[laravel::test(app = imported_app)]
+async fn imported_contract_uses_actual_routes_and_preserves_metadata(app: Application) {
+    let doc = app.get("/openapi.json").await.json();
+    assert_eq!(doc["info"], imported_contract()["info"]);
+    assert_eq!(
+        doc["paths"]["/api/echo"]["post"]["requestBody"],
+        imported_contract()["paths"]["/api/echo"]["post"]["requestBody"]
+    );
+    assert_eq!(
+        doc["paths"]["/api/echo"]["post"]["security"],
+        json!([{"ApiKey0":[]},{"ApiKey1":[]} ])
+    );
+    assert_eq!(doc["paths"]["/health"]["get"]["security"], json!([]));
+    assert_eq!(
+        app.post("/api/echo")
+            .json(json!({"message":"hello"}))
+            .await
+            .json(),
+        json!({"message":"hello"})
+    );
+    app.get("/health").await.assert_ok();
+    app.get("/docs").await.assert_not_found();
+    for (path, methods) in doc["paths"].as_object().unwrap() {
+        for method in methods.as_object().unwrap().keys() {
+            assert!(
+                app.routes()
+                    .iter()
+                    .any(|row| row.uri == *path && row.methods.contains(&method.to_uppercase()))
+            );
+        }
+    }
+}
+#[test]
+#[should_panic(expected = "unregistered path /health")]
+fn missing_imported_route_fails_configuration() {
+    let _app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|p| {
+            p.add(
+                OpenApiServiceProvider::new("Test", "1", imported_routes)
+                    .with_contract(imported_contract()),
+            );
+        })
+        .create();
+}

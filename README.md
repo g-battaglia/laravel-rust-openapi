@@ -22,7 +22,7 @@ Experimental, targeting Laravel for Rust 0.3.0. Not an official Laravel package.
 Add the package to your Laravel for Rust 0.3.0 application:
 
 ```sh
-cargo add laravel-rust-openapi@0.0.1
+cargo add laravel-rust-openapi@0.0.2
 cargo add schemars@1.2
 cargo add serde --features derive
 ```
@@ -78,6 +78,39 @@ Open `http://127.0.0.1:8000/docs`. The document is available at `/openapi.json`;
 - Native Laravel API middleware group and nested prefixes via `router.prefix("/v1", |router| { ... })`. `api_prefix` configures the application's API prefix; do not separately override it with Laravel's `Routing::api_prefix`. Ordinary undocumented routes can use the native Laravel router.
 - Optional per-route `summary`, `description`, `tags`, `operation_id`, `response`, `security` overrides and `route()` for Laravel middleware. Global security schemes/requirements are configured explicitly on the provider, not inferred from middleware. The provider enables docs only when `.docs_enabled(true)` is set; use `.protect_docs(|route| { ... })` to apply a middleware to every docs route and asset. `.docs_paths("/spec.json", "/reference")` changes the URLs.
 - Custom extractors/response types can implement `ApiInput`/`ApiOutput` with the schema registry.
+
+## Existing OpenAPI contracts
+
+Migrating an API with an established public contract? Import its OpenAPI 3.1 document instead of replacing its detailed schemas with generic JSON inferred from raw handlers. Register every documented operation once through `contract_get`, `contract_post`, or `contract_on`.
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_openapi::{ApiRouter, OpenApiServiceProvider};
+use serde_json::Value;
+use std::sync::OnceLock;
+
+fn contract() -> &'static Value {
+    static CONTRACT: OnceLock<Value> = OnceLock::new();
+    CONTRACT.get_or_init(|| serde_json::from_str(include_str!("openapi.json")).unwrap())
+}
+
+async fn store(request: Request) -> Json<Value> {
+    Json(serde_json::from_slice(request.content().unwrap().as_ref()).unwrap())
+}
+
+fn routes(router: &mut ApiRouter<'_>) {
+    router.contract_post("/articles", store);
+}
+
+// In with_providers:
+// providers.add(OpenApiServiceProvider::new("Articles", "1.0.0", routes)
+//     .with_contract(contract())
+//     .docs_enabled(true));
+```
+
+The imported contract must describe the final route paths, including the API prefix. The package rejects missing, extra, and duplicate documented operations at registration, preserves the imported schemas and metadata, and uses the same document for Swagger and the CLI. It does not validate raw handler payloads against the document; the application still owns runtime validation. Referenced path items are not supported. Typed and imported modes are separate; the normal `get`/`post` methods remain code-first.
+
+Use `.root_routes(...)` for documented routes outside the API group, `.schema_enabled(true)` to expose JSON without Swagger UI, and `.docs_alias(...)` for an additional Swagger URL. `.api_key_headers(&headers, anonymous)` describes alternate API-key headers while preserving public operations in an imported contract. Real authentication remains the application's responsibility. When you deliberately enable anonymous documentation, `OpenApiDocument::is_documentation_path` identifies only the UI, its local assets, and its specification URL.
 
 ## Limitations
 

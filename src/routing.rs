@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 pub(crate) struct Registry {
     pub schemas: Schemas,
     pub paths: Map<String, Value>,
+    pub contract: Option<&'static Value>,
 }
 
 /// Register documented endpoints on Laravel's actual router.
@@ -90,11 +91,64 @@ impl<'a> ApiRouter<'a> {
         self.on(Method::OPTIONS, path, handler)
     }
 
+    /// Register a handler using the imported contract for its documented shape.
+    /// This is explicit because raw requests and responses cannot be inferred.
+    pub fn contract_get<H, T>(&mut self, path: &str, handler: H) -> DocumentedRoute<'_>
+    where
+        H: Handler<T>,
+        T: 'static,
+    {
+        self.contract_on(Method::GET, path, handler)
+    }
+
+    pub fn contract_post<H, T>(&mut self, path: &str, handler: H) -> DocumentedRoute<'_>
+    where
+        H: Handler<T>,
+        T: 'static,
+    {
+        self.contract_on(Method::POST, path, handler)
+    }
+
+    pub fn contract_on<H, T>(
+        &mut self,
+        method: Method,
+        path: &str,
+        handler: H,
+    ) -> DocumentedRoute<'_>
+    where
+        H: Handler<T>,
+        T: 'static,
+    {
+        let method_name = method.as_str().to_ascii_lowercase();
+        assert!(
+            crate::contract::is_method(&method_name),
+            "method cannot be represented in OpenAPI"
+        );
+        let (path_key, _) = normalize_path(&join(&self.prefix, path));
+        let contract = self
+            .registry
+            .contract
+            .expect("contract routes require an imported OpenAPI document");
+        let operation = contract["paths"]
+            .get(&path_key)
+            .and_then(|item| item.get(&method_name))
+            .filter(|value| value.is_object())
+            .unwrap_or_else(|| {
+                panic!("missing imported OpenAPI operation: {method_name} {path_key}")
+            })
+            .clone();
+        self.register(method, path, path_key, operation, handler)
+    }
+
     pub fn on<H, T, A>(&mut self, method: Method, path: &str, handler: H) -> DocumentedRoute<'_>
     where
         H: Handler<T> + ApiHandler<A>,
         T: 'static,
     {
+        assert!(
+            self.registry.contract.is_none(),
+            "use contract_get/contract_post/contract_on in imported-contract mode"
+        );
         let method_name = method.as_str().to_ascii_lowercase();
         assert!(
             matches!(
@@ -132,6 +186,22 @@ impl<'a> ApiRouter<'a> {
         if !op.parameters.is_empty() {
             value["parameters"] = json!(op.parameters);
         }
+        self.register(method, path, path_key, value, handler)
+    }
+
+    fn register<H, T>(
+        &mut self,
+        method: Method,
+        path: &str,
+        path_key: String,
+        value: Value,
+        handler: H,
+    ) -> DocumentedRoute<'_>
+    where
+        H: Handler<T>,
+        T: 'static,
+    {
+        let method_name = method.as_str().to_ascii_lowercase();
         let methods = self
             .registry
             .paths

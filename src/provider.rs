@@ -7,8 +7,12 @@ use laravel::{
     foundation::ServiceProvider,
     routing::{Route, Router},
 };
-use serde_json::{Value, json};
-use std::sync::{Arc, OnceLock};
+use serde_json::{Map, Value, json};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+};
 
 /// An immutable document belonging to the current Laravel application.
 #[derive(Clone)]
@@ -16,12 +20,26 @@ pub struct OpenApiDocument {
     value: Arc<OnceLock<Value>>,
     pub(crate) schema_path: String,
     pub(crate) docs_path: String,
+    ui_enabled: bool,
+    aliases: Vec<String>,
 }
 impl OpenApiDocument {
     pub fn value(&self) -> &Value {
         self.value
             .get()
             .expect("documented routes have not been registered")
+    }
+
+    /// Paths needed to bootstrap the interactive documentation, suitable for an
+    /// application's explicit documentation-only authentication exception.
+    pub fn is_documentation_path(&self, path: &str) -> bool {
+        self.ui_enabled
+            && (path == self.schema_path
+                || path == self.docs_path
+                || self.aliases.iter().any(|alias| alias == path)
+                || ["swagger-ui.css", "swagger-ui-bundle.js", "init.js"]
+                    .iter()
+                    .any(|asset| path == join(&self.docs_path, asset)))
     }
 }
 
@@ -33,12 +51,15 @@ pub struct OpenApiServiceProvider {
     version: String,
     prefix: String,
     routes: Routes,
+    root_routes: Option<Routes>,
+    contract: Option<&'static Value>,
     enabled: bool,
+    schema_enabled: bool,
     schema_path: String,
     docs_path: String,
+    aliases: Vec<String>,
     protect: fn(&mut Route),
-    security_schemes: Value,
-    security: Value,
+    security: Option<(Value, Value)>,
 }
 
 impl OpenApiServiceProvider {
@@ -48,12 +69,15 @@ impl OpenApiServiceProvider {
             version: version.into(),
             prefix: "/api".into(),
             routes,
+            root_routes: None,
+            contract: None,
             enabled: false,
+            schema_enabled: false,
             schema_path: "/openapi.json".into(),
             docs_path: "/docs".into(),
+            aliases: Vec::new(),
             protect: |_| {},
-            security_schemes: json!({}),
-            security: json!([]),
+            security: None,
         }
     }
     /// Sets Laravel's application-wide API prefix as well as the documented prefix.
@@ -61,8 +85,25 @@ impl OpenApiServiceProvider {
         self.prefix = join("", value);
         self
     }
+    /// Document additional routes outside the API prefix and middleware group.
+    pub fn root_routes(mut self, routes: Routes) -> Self {
+        self.root_routes = Some(routes);
+        self
+    }
+    /// Import an existing OpenAPI 3.1 contract. Register its operations with
+    /// `contract_get`, `contract_post` or `contract_on`. Missing and additional
+    /// operations are rejected; schemas and metadata remain authoritative.
+    pub fn with_contract(mut self, document: &'static Value) -> Self {
+        self.contract = Some(document);
+        self
+    }
     pub fn docs_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    /// Expose the JSON endpoint even if the interactive UI is disabled.
+    pub fn schema_enabled(mut self, enabled: bool) -> Self {
+        self.schema_enabled = enabled;
         self
     }
     pub fn docs_paths(mut self, schema: &str, ui: &str) -> Self {
@@ -74,14 +115,44 @@ impl OpenApiServiceProvider {
         );
         self
     }
+    /// Add a second URL for the same locally served Swagger UI.
+    pub fn docs_alias(mut self, alias: &str) -> Self {
+        self.aliases.push(safe_path(alias));
+        self
+    }
     pub fn protect_docs(mut self, configure: fn(&mut Route)) -> Self {
         self.protect = configure;
         self
     }
+    /// Configure security explicitly; in imported mode replace protected operations'
+    /// schemes, retaining operation-level `security: []` for public endpoints.
     pub fn security(mut self, schemes: Value, requirements: Value) -> Self {
-        self.security_schemes = schemes;
-        self.security = requirements;
+        self.security = Some((schemes, requirements));
         self
+    }
+    /// Describe alternative API-key header names without embedding actual keys.
+    pub fn api_key_headers(self, headers: &[String], anonymous: bool) -> Self {
+        let schemes: Map<String, Value> = headers
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                (
+                    format!("ApiKey{i}"),
+                    json!({"type":"apiKey","name":name,"in":"header"}),
+                )
+            })
+            .collect();
+        let requirements = if anonymous {
+            json!([])
+        } else {
+            json!(
+                schemes
+                    .keys()
+                    .map(|name| json!({name:[]}))
+                    .collect::<Vec<_>>()
+            )
+        };
+        self.security(Value::Object(schemes), requirements)
     }
 }
 
@@ -91,42 +162,61 @@ impl ServiceProvider for OpenApiServiceProvider {
             value: Arc::new(OnceLock::new()),
             schema_path: self.schema_path.clone(),
             docs_path: self.docs_path.clone(),
+            ui_enabled: self.enabled,
+            aliases: self.aliases.clone(),
         };
         app.instance(document.clone());
         app.discover(env!("CARGO_CRATE_NAME"));
-        let (prefix, routes, title, version, schemes, security) = (
-            self.prefix.clone(),
-            self.routes,
+        let registry = Rc::new(RefCell::new(Registry {
+            contract: self.contract,
+            ..Registry::default()
+        }));
+        let api_registry = Rc::clone(&registry);
+        let (prefix, routes) = (self.prefix.clone(), self.routes);
+        app.routing().api_prefix(&prefix).api(move |router| {
+            routes(&mut ApiRouter::new(
+                router,
+                &mut api_registry.borrow_mut(),
+                prefix,
+            ));
+        });
+        let (root, title, version, security) = (
+            self.root_routes,
             self.title.clone(),
             self.version.clone(),
-            self.security_schemes.clone(),
             self.security.clone(),
         );
         let value = Arc::clone(&document.value);
-        app.routing().api_prefix(&prefix).api(move |router| {
-            let mut registry = Registry::default();
-            routes(&mut ApiRouter::new(router, &mut registry, prefix));
-            let schemas = registry.schemas.components();
-            let mut ids = std::collections::HashSet::new();
-            for methods in registry.paths.values() {
-                for operation in methods.as_object().unwrap().values() {
-                    assert!(ids.insert(operation["operationId"].as_str().unwrap()), "duplicate operation ID");
-                }
-            }
-            let schema = json!({"openapi":"3.1.0", "info":{"title":title,"version":version},"paths":registry.paths,"components":{"schemas":schemas,"securitySchemes":schemes},"security":security});
-            assert!(value.set(schema).is_ok(), "documented routes registered twice");
+        // Routing files run in registration order, after final prefix configuration.
+        app.routing().routes(move |router| {
+            let mut registry=registry.borrow_mut();
+            if let Some(routes)=root {routes(&mut ApiRouter::new(router,&mut registry,String::new()));}
+            let paths=std::mem::take(&mut registry.paths);
+            let schema=if let Some(contract)=registry.contract {
+                crate::contract::assemble(contract, paths, security).unwrap_or_else(|error| panic!("OpenAPI contract mismatch: {error}"))
+            } else {
+                let (schemes, security)=security.unwrap_or((json!({}),json!([])));
+                json!({"openapi":"3.1.0","info":{"title":title,"version":version},"paths":paths,"components":{"schemas":registry.schemas.components(),"securitySchemes":schemes},"security":security})
+            };
+            crate::contract::check_ids(&schema).unwrap_or_else(|error|panic!("OpenAPI contract mismatch: {error}"));
+            assert!(value.set(schema).is_ok(),"documented routes registered twice");
         });
-        if self.enabled {
+        if self.enabled || self.schema_enabled {
             let protect = self.protect;
             app.routing().routes(move |router: &mut Router| {
                 protect(router.get(&document.schema_path, docs::schema));
-                protect(router.get(&document.docs_path, docs::index));
-                protect(router.get(&join(&document.docs_path, "swagger-ui.css"), docs::style));
-                protect(router.get(
-                    &join(&document.docs_path, "swagger-ui-bundle.js"),
-                    docs::bundle,
-                ));
-                protect(router.get(&join(&document.docs_path, "init.js"), docs::init));
+                if document.ui_enabled {
+                    protect(router.get(&document.docs_path, docs::index));
+                    for alias in &document.aliases {
+                        protect(router.get(alias, docs::index));
+                    }
+                    protect(router.get(&join(&document.docs_path, "swagger-ui.css"), docs::style));
+                    protect(router.get(
+                        &join(&document.docs_path, "swagger-ui-bundle.js"),
+                        docs::bundle,
+                    ));
+                    protect(router.get(&join(&document.docs_path, "init.js"), docs::init));
+                }
             });
         }
     }

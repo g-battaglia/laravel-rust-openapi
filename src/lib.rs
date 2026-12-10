@@ -10,6 +10,7 @@
 //!     router.post("/opaque", opaque);
 //! }
 //! ```
+mod contract;
 mod docs;
 mod operation;
 mod provider;
